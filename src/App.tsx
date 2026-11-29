@@ -1,13 +1,25 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { User } from 'firebase/auth';
-import { Box, Gamepad2, Grid3X3, Sparkles } from 'lucide-react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { Box, Crown, Grid3X3, Sparkles } from 'lucide-react';
 import { AsciiPortraitCanvas } from './components/AsciiPortraitCanvas';
 import { ControlDock } from './components/ControlDock';
 import { GmailModal } from './components/GmailModal';
 import { ThreeStageGame } from './components/ThreeStageGame';
 import { AiStudioModal } from './components/AiStudioModal';
+import { SubscriptionModal } from './components/SubscriptionModal';
+import { auth, handleFirestoreError, OperationType } from './lib/firebase';
 import { initAuth, logout } from './lib/gmailAuth';
 import { SoundReactiveController } from './lib/soundReactive';
+import {
+  getEffectivePlanId,
+  PLAN_CATALOG,
+  StudioPresetRecord,
+  subscribeToInvoices,
+  subscribeToSavedPresets,
+  subscribeToUserSubscription,
+  SubscriptionInvoice,
+  UserSubscription,
+} from './lib/subscription';
 import {
   AsciiSettings,
   DEFAULT_ASCII_SETTINGS,
@@ -17,7 +29,7 @@ import {
 const DEFAULT_PORTRAIT_PATH =
   '/src/assets/images/living_ascii_selfie_portrait_1795927323568.jpg';
 
-type AppWorkspaceMode = 'portrait2d' | 'stage3d' | 'game3d';
+type AppWorkspaceMode = 'portrait2d' | 'stage3d';
 
 export function App() {
   const [workspaceMode, setWorkspaceMode] = useState<AppWorkspaceMode>('portrait2d');
@@ -32,12 +44,21 @@ export function App() {
   const [uiHidden, setUiHidden] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
-  // AI Studio & Gmail Modal states
+  // AI Studio, Gmail & Subscription Modal states
   const [aiStudioOpen, setAiStudioOpen] = useState<boolean>(false);
   const [gmailOpen, setGmailOpen] = useState<boolean>(false);
+  const [subscriptionOpen, setSubscriptionOpen] = useState<boolean>(false);
   const [needsAuth, setNeedsAuth] = useState<boolean>(true);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+
+  // Firebase Auth & Subscription Firestore state
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const [invoices, setInvoices] = useState<SubscriptionInvoice[]>([]);
+  const [savedPresets, setSavedPresets] = useState<StudioPresetRecord[]>([]);
+  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const asciiExportFnRef = useRef<(() => string) | null>(null);
@@ -68,6 +89,57 @@ export function App() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setSubscription(null);
+        setInvoices([]);
+        setSavedPresets([]);
+      }
+    });
+    return () => unsubAuth();
+  }, []);
+
+  // Attach Firestore subscription listeners ONLY once auth is ready & user is authenticated
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+
+    const captureSnapshotError = (err: Error, op: OperationType, path: string) => {
+      try {
+        handleFirestoreError(err, op, path);
+      } catch (wrapped) {
+        setFirestoreError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    };
+
+    const unsubSub = subscribeToUserSubscription(
+      uid,
+      (sub) => setSubscription(sub),
+      (err) => captureSnapshotError(err, OperationType.GET, `subscriptions/${uid}`)
+    );
+    const unsubInvoices = subscribeToInvoices(
+      uid,
+      (items) => setInvoices(items),
+      (err) =>
+        captureSnapshotError(err, OperationType.LIST, `subscriptions/${uid}/invoices`)
+    );
+    const unsubPresets = subscribeToSavedPresets(
+      uid,
+      (items) => setSavedPresets(items),
+      (err) =>
+        captureSnapshotError(err, OperationType.LIST, `subscriptions/${uid}/presets`)
+    );
+
+    return () => {
+      unsubSub();
+      unsubInvoices();
+      unsubPresets();
+    };
+  }, [authReady, firebaseUser]);
+
   // Clean up object URLs and media streams on unmount
   useEffect(() => {
     return () => {
@@ -87,7 +159,8 @@ export function App() {
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement ||
         gmailOpen ||
-        aiStudioOpen
+        aiStudioOpen ||
+        subscriptionOpen
       ) {
         return;
       }
@@ -99,7 +172,35 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gmailOpen, aiStudioOpen, workspaceMode]);
+  }, [gmailOpen, aiStudioOpen, subscriptionOpen, workspaceMode]);
+
+  const activeImageSrc =
+    sourceMode === 'upload' && customImageUrl ? customImageUrl : DEFAULT_PORTRAIT_PATH;
+
+  // Auto-Reveal: periodically re-trigger reveal animation when enabled on 2D canvas
+  useEffect(() => {
+    if (!settings.autoReveal || workspaceMode !== 'portrait2d') return;
+    const intervalMs = Math.max(6, settings.autoRevealIntervalSec) * 1000;
+    const timer = window.setInterval(() => {
+      setRevealSeed((s) => s + 1);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [settings.autoReveal, settings.autoRevealIntervalSec, workspaceMode]);
+
+  // Re-trigger reveal animation whenever source image or source mode changes while Auto-Reveal is on
+  const prevSourceRef = useRef<{ src: string; mode: PortraitSourceMode }>({
+    src: activeImageSrc,
+    mode: sourceMode,
+  });
+  useEffect(() => {
+    const prev = prevSourceRef.current;
+    if (prev.src !== activeImageSrc || prev.mode !== sourceMode) {
+      prevSourceRef.current = { src: activeImageSrc, mode: sourceMode };
+      if (settings.autoReveal) {
+        setRevealSeed((s) => s + 1);
+      }
+    }
+  }, [activeImageSrc, sourceMode, settings.autoReveal]);
 
   const loadCustomImageUrl = useCallback(
     (nextUrl: string) => {
@@ -211,15 +312,35 @@ export function App() {
     setRevealSeed((s) => s + 1);
   }, [stopCameraStream]);
 
+  const effectivePlanId = getEffectivePlanId(subscription);
+  const exportScale = PLAN_CATALOG[effectivePlanId].exportScale;
+
   const handleDownloadPng = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dataUrl = canvas.toDataURL('image/png');
+
+    let dataUrl: string;
+    if (exportScale > 1) {
+      const scaled = document.createElement('canvas');
+      scaled.width = canvas.width * exportScale;
+      scaled.height = canvas.height * exportScale;
+      const ctx = scaled.getContext('2d');
+      if (ctx) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+        dataUrl = scaled.toDataURL('image/png');
+      } else {
+        dataUrl = canvas.toDataURL('image/png');
+      }
+    } else {
+      dataUrl = canvas.toDataURL('image/png');
+    }
+
     const link = document.createElement('a');
-    link.download = `living-ascii-portrait-${Date.now()}.png`;
+    link.download = `living-ascii-portrait-${effectivePlanId}-${Date.now()}.png`;
     link.href = dataUrl;
     link.click();
-  }, []);
+  }, [exportScale, effectivePlanId]);
 
   const handleAuthSuccess = useCallback((user: User, token: string) => {
     setAuthUser(user);
@@ -253,9 +374,6 @@ export function App() {
       handleUploadFile(file);
     }
   };
-
-  const activeImageSrc =
-    sourceMode === 'upload' && customImageUrl ? customImageUrl : DEFAULT_PORTRAIT_PATH;
 
   const getCurrentPortraitDataUrl = useCallback(async () => {
     // Capture current 2D canvas if mounted, otherwise fetch active portrait image
@@ -291,6 +409,10 @@ export function App() {
     }
   }, [activeImageSrc, workspaceMode]);
 
+  if (firestoreError) {
+    throw firestoreError;
+  }
+
   return (
     <main
       onDragOver={handleDragOver}
@@ -310,9 +432,7 @@ export function App() {
                 ? settings.zoom > 1
                   ? 'Drag to pan · Double-click to center · Press H for pure canvas'
                   : 'Move cursor to disturb · Press H for pure canvas'
-                : workspaceMode === 'stage3d'
-                  ? 'Drag to orbit · Scroll to zoom · Press H for pure view'
-                  : 'Signal Breach · WASD / Arrows or Drag · Space to Dash'}
+                : 'Drag to orbit · Scroll to zoom · Press H for pure view'}
             </p>
           </header>
 
@@ -344,18 +464,6 @@ export function App() {
               <Box className="w-3.5 h-3.5" />
               <span>3D Stage</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('game3d')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                workspaceMode === 'game3d'
-                  ? 'bg-white text-black'
-                  : 'text-zinc-300 hover:text-white hover:bg-white/8'
-              }`}
-            >
-              <Gamepad2 className="w-3.5 h-3.5" />
-              <span>3D Game</span>
-            </button>
 
             <div className="w-px h-4 bg-white/12 mx-0.5" aria-hidden="true" />
 
@@ -366,6 +474,27 @@ export function App() {
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>AI Studio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubscriptionOpen(true)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                effectivePlanId === 'ultra'
+                  ? 'bg-amber-500/22 hover:bg-amber-500/32 border-amber-400/40 text-amber-200'
+                  : effectivePlanId === 'pro'
+                    ? 'bg-emerald-500/18 hover:bg-emerald-500/28 border-emerald-400/35 text-emerald-200'
+                    : effectivePlanId === 'rupee'
+                      ? 'bg-violet-500/20 hover:bg-violet-500/30 border-violet-400/35 text-violet-200'
+                      : 'bg-white/8 hover:bg-white/15 border-white/15 text-zinc-200'
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>
+                {effectivePlanId === 'free'
+                  ? 'Upgrade'
+                  : PLAN_CATALOG[effectivePlanId].badgeLabel}
+              </span>
             </button>
           </nav>
         </>
@@ -405,6 +534,8 @@ export function App() {
             onDownloadPng={handleDownloadPng}
             onOpenGmail={() => setGmailOpen(true)}
             gmailConnected={!needsAuth && Boolean(accessToken)}
+            onOpenSubscription={() => setSubscriptionOpen(true)}
+            exportScale={exportScale}
             controlsOpen={controlsOpen}
             onToggleControlsOpen={() => setControlsOpen((o) => !o)}
             uiHidden={uiHidden}
@@ -415,7 +546,6 @@ export function App() {
         </>
       ) : (
         <ThreeStageGame
-          subMode={workspaceMode === 'stage3d' ? 'stage' : 'game'}
           portraitSrc={activeImageSrc}
           uiHidden={uiHidden}
           onToggleUiHidden={() => setUiHidden((h) => !h)}
@@ -450,6 +580,21 @@ export function App() {
         open={aiStudioOpen}
         onClose={() => setAiStudioOpen(false)}
         getCurrentPortraitDataUrl={getCurrentPortraitDataUrl}
+      />
+
+      {/* Subscription & Studio Pro Modal */}
+      <SubscriptionModal
+        open={subscriptionOpen}
+        onClose={() => setSubscriptionOpen(false)}
+        user={firebaseUser}
+        authReady={authReady}
+        subscription={subscription}
+        invoices={invoices}
+        savedPresets={savedPresets}
+        currentSettings={settings}
+        onApplyPresetSettings={(patch) =>
+          setSettings((prev) => ({ ...prev, ...patch }))
+        }
       />
     </main>
   );

@@ -48,10 +48,10 @@ const SYSTEM_ROLES = [
       'You are a graphics and creative-coding engineer specializing in HTML5 canvas ASCII dithering, Three.js PBR shaders, and procedural textures. Be direct and technical.',
   },
   {
-    id: 'coach',
-    label: 'Arcade Tactician',
+    id: 'choreographer',
+    label: '3D Stage & Motion Stylist',
     prompt:
-      'You are a tactical coach for the 3D arcade mode Signal Breach. Help the player optimize combos, dodge Sentinel lunges, and refine movement timing.',
+      'You are a kinetic motion and 3D stage lighting stylist for the Living ASCII Portrait studio. Recommend expressive spherical sculpture setups, sound-reactive tuning, and visual compositions.',
   },
 ] as const;
 
@@ -470,7 +470,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
                 {[
                   'Suggest an atmospheric ASCII portrait preset',
                   'Write a kinetic video prompt for my portrait',
-                  'Tips for reaching Wave 3 in Signal Breach',
+                  'Recommend 3D Stage spherical sculpture lighting ideas',
                 ].map((chip) => (
                   <button
                     key={chip}
@@ -494,7 +494,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Ask Gemini about portraits, 3D shaders, video prompts, or game tactics…"
+                  placeholder="Ask Gemini about portraits, 3D stage lighting, or video prompts…"
                   className="flex-1 bg-zinc-900 border border-white/12 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/35"
                 />
                 <button

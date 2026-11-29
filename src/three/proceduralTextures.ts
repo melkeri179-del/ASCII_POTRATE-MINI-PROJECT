@@ -7,62 +7,34 @@ export function createArenaFloorTexture(maxAnisotropy: number): THREE.CanvasText
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#070b14';
+  ctx.fillStyle = '#0d0b1e';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle radial vignette tile gradient
+  // Soft polychromatic ambient glow across floor tiles
   const grad = ctx.createRadialGradient(
     size * 0.5,
     size * 0.5,
-    16,
+    12,
     size * 0.5,
     size * 0.5,
     size * 0.72
   );
-  grad.addColorStop(0, 'rgba(30, 58, 95, 0.14)');
-  grad.addColorStop(1, 'rgba(5, 8, 15, 0)');
+  grad.addColorStop(0, 'rgba(139, 92, 246, 0.16)');
+  grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.08)');
+  grad.addColorStop(1, 'rgba(13, 11, 30, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Fine sub-grid
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
-  ctx.lineWidth = 1;
-  const subStep = size / 8;
-  for (let i = 0; i <= 8; i++) {
-    const p = i * subStep + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, size);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(size, p);
-    ctx.stroke();
-  }
-
-  // Primary tile border
-  ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)';
-  ctx.lineWidth = 2;
+  // Clean subtle minimal tile outline
+  ctx.strokeStyle = 'rgba(196, 181, 253, 0.14)';
+  ctx.lineWidth = 1.5;
   ctx.strokeRect(1, 1, size - 2, size - 2);
-
-  // Corner intersection ticks
-  ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
-  const tick = 8;
-  ctx.fillRect(0, 0, tick, 2);
-  ctx.fillRect(0, 0, 2, tick);
-  ctx.fillRect(size - tick, 0, tick, 2);
-  ctx.fillRect(size - 2, 0, 2, tick);
-  ctx.fillRect(0, size - 2, tick, 2);
-  ctx.fillRect(0, size - tick, 2, tick);
-  ctx.fillRect(size - tick, size - 2, tick, 2);
-  ctx.fillRect(size - 2, size - tick, 2, tick);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(28, 28);
+  texture.repeat.set(22, 22);
   texture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
   texture.needsUpdate = true;
   return texture;
@@ -77,35 +49,30 @@ export function createDialMarkingTexture(maxAnisotropy: number): THREE.CanvasTex
   const cx = size / 2;
   const cy = size / 2;
 
-  ctx.fillStyle = '#0d1320';
+  const bgGrad = ctx.createRadialGradient(cx, cy, 16, cx, cy, size * 0.5);
+  bgGrad.addColorStop(0, '#1e1b4b');
+  bgGrad.addColorStop(0.65, '#13112b');
+  bgGrad.addColorStop(1, '#0b0a1a');
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, size, size);
 
-  // Concentric technical rings
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  // Clean luminous concentric rings
+  const ringGrad = ctx.createLinearGradient(0, 0, size, size);
+  ringGrad.addColorStop(0, 'rgba(56, 189, 248, 0.65)');
+  ringGrad.addColorStop(0.5, 'rgba(232, 121, 249, 0.65)');
+  ringGrad.addColorStop(1, 'rgba(251, 191, 36, 0.65)');
+
+  ctx.strokeStyle = ringGrad;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.44, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.46, 0, Math.PI * 2);
+  ctx.arc(cx, cy, size * 0.31, 0, Math.PI * 2);
   ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.36, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // 72 degree tick marks
-  for (let i = 0; i < 72; i++) {
-    const angle = (i / 72) * Math.PI * 2;
-    const isMajor = i % 6 === 0;
-    const r0 = size * (isMajor ? 0.39 : 0.42);
-    const r1 = size * 0.455;
-    ctx.strokeStyle = isMajor ? 'rgba(186, 230, 253, 0.78)' : 'rgba(148, 163, 184, 0.35)';
-    ctx.lineWidth = isMajor ? 2.5 : 1.2;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
-    ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
-    ctx.stroke();
-  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -151,8 +118,8 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
     size / 2,
     size * 0.5
   );
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
-  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.28)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);

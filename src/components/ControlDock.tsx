@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import {
   RotateCcw,
+  Repeat,
   Upload,
   Camera,
   CameraOff,
@@ -34,6 +35,8 @@ interface ControlDockProps {
   onDownloadPng: () => void;
   onOpenGmail: () => void;
   gmailConnected: boolean;
+  onOpenSubscription?: () => void;
+  exportScale?: 1 | 2 | 4;
   controlsOpen: boolean;
   onToggleControlsOpen: () => void;
   uiHidden: boolean;
@@ -54,6 +57,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onDownloadPng,
   onOpenGmail,
   gmailConnected,
+  onOpenSubscription,
+  exportScale = 1,
   controlsOpen,
   onToggleControlsOpen,
   uiHidden,
@@ -111,6 +116,15 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               Portrait Parameters
             </h2>
             <div className="flex items-center gap-3">
+              {onOpenSubscription && (
+                <button
+                  type="button"
+                  onClick={onOpenSubscription}
+                  className="text-xs text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap"
+                >
+                  Studio Presets
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onSettingsChange(DEFAULT_ASCII_SETTINGS)}
@@ -130,6 +144,60 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
+            {/* ASCII Character Set Selector */}
+            <div
+              role="group"
+              aria-label="ASCII Character Set"
+              className="sm:col-span-2 flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400">ASCII Character Set</span>
+                <span className="text-[11px] text-zinc-500">
+                  {settings.renderMode === 'dots'
+                    ? 'Color Dots active — select a set for ASCII texture'
+                    : `Active: ${GLYPH_PRESETS[settings.glyphPreset].label}`}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1 p-1 bg-white/5 rounded-lg border border-white/8">
+                {(Object.keys(GLYPH_PRESETS) as GlyphPresetId[]).map((presetId) => {
+                  const preset = GLYPH_PRESETS[presetId];
+                  const active =
+                    settings.renderMode === 'ascii' &&
+                    settings.glyphPreset === presetId;
+                  return (
+                    <button
+                      key={presetId}
+                      type="button"
+                      onClick={() =>
+                        onSettingsChange({
+                          ...settings,
+                          renderMode: 'ascii',
+                          glyphPreset: presetId,
+                        })
+                      }
+                      title={`Use ${preset.label} character set (${preset.preview})`}
+                      className={`flex flex-col items-center justify-center px-2 py-1.5 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                        active
+                          ? 'bg-white text-black'
+                          : 'text-zinc-300 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="text-xs font-medium whitespace-nowrap">
+                        {preset.label}
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono leading-tight truncate max-w-full ${
+                          active ? 'text-zinc-700' : 'text-zinc-500'
+                        }`}
+                      >
+                        {preset.preview}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Color Palette Selector */}
             <div className="sm:col-span-2 flex flex-col gap-2">
               <span className="text-xs text-zinc-400">Color Palette</span>
@@ -361,8 +429,75 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 >
                   Invert Tone: {settings.invert ? 'On' : 'Off'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSettingsChange({ ...settings, autoReveal: !settings.autoReveal })
+                  }
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    settings.autoReveal
+                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                      : 'bg-transparent border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Auto-Reveal: {settings.autoReveal ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSettingsChange({ ...settings, soundShake: !settings.soundShake })
+                  }
+                  title="Micro-jolt screen shake triggered by sudden audio peaks and bass hits in Sound Reactive mode"
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    settings.soundShake
+                      ? settings.soundReactive
+                        ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                        : 'bg-white/15 border-white/30 text-white'
+                      : 'bg-transparent border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Screen Shake: {settings.soundShake ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSettingsChange({ ...settings, spherical: !settings.spherical })
+                  }
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    settings.spherical
+                      ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                      : 'bg-transparent border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Spherical: {settings.spherical ? 'On' : 'Off'}
+                </button>
               </div>
             </div>
+
+            {settings.autoReveal && (
+              <label className="sm:col-span-2 flex flex-col gap-1.5 pt-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-zinc-400">Auto-Reveal Interval</span>
+                  <span className="font-mono tabular-nums text-zinc-200">
+                    {settings.autoRevealIntervalSec}s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={6}
+                  max={30}
+                  step={1}
+                  value={settings.autoRevealIntervalSec}
+                  onChange={(e) =>
+                    onSettingsChange({
+                      ...settings,
+                      autoRevealIntervalSec: Number(e.target.value),
+                    })
+                  }
+                  className="ascii-slider w-full"
+                />
+              </label>
+            )}
           </div>
         </div>
       )}
@@ -456,6 +591,20 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           />
           <span className="whitespace-nowrap">Mirror</span>
         </label>
+
+        {/* Spherical Projection Checkbox */}
+        <label className="flex items-center gap-2 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:text-white cursor-pointer select-none shrink-0">
+          <input
+            type="checkbox"
+            checked={settings.spherical}
+            onChange={(e) =>
+              onSettingsChange({ ...settings, spherical: e.target.checked })
+            }
+            aria-label="Spherical"
+            className="w-3.5 h-3.5 accent-sky-400 rounded cursor-pointer"
+          />
+          <span className="whitespace-nowrap">Spherical</span>
+        </label>
       </div>
 
       {/* Primary Floating Dock */}
@@ -467,6 +616,23 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         >
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Replay Reveal</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onSettingsChange({ ...settings, autoReveal: !settings.autoReveal })
+          }
+          aria-pressed={settings.autoReveal}
+          title={`Auto-Reveal (${settings.autoRevealIntervalSec}s loop & on source change)`}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+            settings.autoReveal
+              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+              : 'text-zinc-200 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Auto-Reveal</span>
         </button>
 
         <input
@@ -563,7 +729,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:text-white hover:bg-white/8 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Save PNG</span>
+          <span>{exportScale > 1 ? `Save ${exportScale}x PNG` : 'Save PNG'}</span>
         </button>
 
         <button

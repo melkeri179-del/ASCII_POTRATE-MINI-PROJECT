@@ -8,6 +8,7 @@ export interface GlyphPreset {
   id: GlyphPresetId;
   label: string;
   ramp: string; // Ordered from darkest (non-empty) to brightest
+  preview: string;
 }
 
 export const GLYPH_PRESETS: Record<GlyphPresetId, GlyphPreset> = {
@@ -15,26 +16,31 @@ export const GLYPH_PRESETS: Record<GlyphPresetId, GlyphPreset> = {
     id: 'detailed',
     label: 'Detailed',
     ramp: ' .\'`^",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$',
+    preview: '.:!*#8@$',
   },
   standard: {
     id: 'standard',
     label: 'Standard',
     ramp: ' .:-=+*#%@',
+    preview: '.:-=+*#%@',
   },
   minimalist: {
     id: 'minimalist',
-    label: 'Minimalist',
+    label: 'Minimal',
     ramp: ' .:-+*#',
+    preview: '.:-+*#',
   },
   blocky: {
     id: 'blocky',
-    label: 'Blocky',
+    label: 'Blocks',
     ramp: ' ·░▒▓█',
+    preview: '·░▒▓█',
   },
   binary: {
     id: 'binary',
     label: 'Binary',
     ramp: ' ·.:;01',
+    preview: '·.:;01',
   },
 };
 
@@ -61,8 +67,12 @@ export interface AsciiSettings {
   scanlines: boolean;
   invert: boolean;
   mirror: boolean;
+  spherical: boolean;
   soundReactive: boolean;
   soundSensitivity: number; // 0.4..2.5
+  soundShake: boolean;
+  autoReveal: boolean;
+  autoRevealIntervalSec: number; // 6..30
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
@@ -80,8 +90,12 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   scanlines: true,
   invert: false,
   mirror: false,
+  spherical: false,
   soundReactive: false,
   soundSensitivity: 1.2,
+  soundShake: true,
+  autoReveal: false,
+  autoRevealIntervalSec: 10,
 };
 
 export type PortraitSourceMode = 'default' | 'upload' | 'camera';

@@ -1,0 +1,310 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // 3. Canonical Plan Tariff & Entity Validation Helpers
+    function isValidPlanPricing(planId, billingCycle, priceCents, currency, periodMonths) {
+      return (
+        (billingCycle == 'monthly' && periodMonths == 1 && (
+          (planId == 'free' && currency == 'USD' && priceCents == 0) ||
+          (planId == 'rupee' && currency == 'INR' && priceCents == 100) ||
+          (planId == 'pro' && currency == 'USD' && priceCents == 1200) ||
+          (planId == 'ultra' && currency == 'USD' && priceCents == 2900)
+        )) ||
+        (billingCycle == 'annual' && periodMonths == 12 && (
+          (planId == 'free' && currency == 'USD' && priceCents == 0) ||
+          (planId == 'rupee' && currency == 'INR' && priceCents == 1000) ||
+          (planId == 'pro' && currency == 'USD' && priceCents == 11500) ||
+          (planId == 'ultra' && currency == 'USD' && priceCents == 27800)
+        ))
+      );
+    }
+
+    function isValidSubscription(data, userId) {
+      return (
+        data.keys().hasAll([
+          'userId', 'planId', 'billingCycle', 'status',
+          'cancelAtPeriodEnd', 'priceCents', 'currency',
+          'periodMonths', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'planId', 'billingCycle', 'status',
+          'cancelAtPeriodEnd', 'priceCents', 'currency',
+          'periodMonths', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        data.planId is string &&
+        data.planId.size() <= 16 &&
+        data.planId in ['free', 'rupee', 'pro', 'ultra'] &&
+        data.billingCycle is string &&
+        data.billingCycle.size() <= 16 &&
+        data.billingCycle in ['monthly', 'annual'] &&
+        data.status is string &&
+        data.status.size() <= 16 &&
+        data.status in ['active', 'canceled'] &&
+        data.cancelAtPeriodEnd is bool &&
+        (data.status == 'active' || data.cancelAtPeriodEnd == true) &&
+        data.priceCents is int &&
+        data.periodMonths is int &&
+        data.currency is string &&
+        data.currency.size() == 3 &&
+        data.currency in ['USD', 'INR'] &&
+        isValidPlanPricing(data.planId, data.billingCycle, data.priceCents, data.currency, data.periodMonths) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp
+      );
+    }
+
+    function isValidSubscriptionInvoice(data, userId, invoiceId) {
+      return (
+        data.keys().hasAll([
+          'invoiceId', 'userId', 'planId', 'billingCycle',
+          'action', 'amountCents', 'currency', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'invoiceId', 'userId', 'planId', 'billingCycle',
+          'action', 'amountCents', 'currency', 'status', 'createdAt'
+        ]) &&
+        data.invoiceId is string &&
+        isValidId(data.invoiceId) &&
+        data.invoiceId == invoiceId &&
+        data.userId is string &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        data.planId is string &&
+        data.planId.size() <= 16 &&
+        data.planId in ['free', 'rupee', 'pro', 'ultra'] &&
+        data.billingCycle is string &&
+        data.billingCycle.size() <= 16 &&
+        data.billingCycle in ['monthly', 'annual'] &&
+        data.action is string &&
+        data.action.size() <= 16 &&
+        data.action in ['subscribe', 'upgrade', 'downgrade', 'cancel', 'reactivate'] &&
+        data.amountCents is int &&
+        data.amountCents >= 0 &&
+        data.amountCents <= 27800 &&
+        data.currency is string &&
+        data.currency.size() == 3 &&
+        data.currency in ['USD', 'INR'] &&
+        data.status is string &&
+        data.status.size() <= 16 &&
+        data.status in ['paid', 'void'] &&
+        data.createdAt is timestamp
+      );
+    }
+
+    function isValidStudioPreset(data, userId, presetId) {
+      return (
+        data.keys().hasAll([
+          'presetId', 'userId', 'name', 'renderMode', 'colorMode',
+          'glyphPreset', 'cellSize', 'bloomIntensity', 'motionTrail',
+          'scanlines', 'mirror', 'invert', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'presetId', 'userId', 'name', 'renderMode', 'colorMode',
+          'glyphPreset', 'cellSize', 'bloomIntensity', 'motionTrail',
+          'scanlines', 'mirror', 'invert', 'createdAt', 'updatedAt'
+        ]) &&
+        data.presetId is string &&
+        isValidId(data.presetId) &&
+        data.presetId == presetId &&
+        data.userId is string &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 48 &&
+        data.renderMode is string &&
+        data.renderMode.size() <= 16 &&
+        data.renderMode in ['dots', 'ascii'] &&
+        data.colorMode is string &&
+        data.colorMode.size() <= 16 &&
+        data.colorMode in ['chromatic', 'original', 'warm', 'cool', 'mono'] &&
+        data.glyphPreset is string &&
+        data.glyphPreset.size() <= 16 &&
+        data.glyphPreset in ['detailed', 'standard', 'minimalist', 'blocky', 'binary'] &&
+        data.cellSize is int &&
+        data.cellSize >= 6 &&
+        data.cellSize <= 16 &&
+        data.bloomIntensity is number &&
+        data.bloomIntensity >= 0 &&
+        data.bloomIntensity <= 1.5 &&
+        data.motionTrail is number &&
+        data.motionTrail >= 0 &&
+        data.motionTrail <= 0.94 &&
+        data.scanlines is bool &&
+        data.mirror is bool &&
+        data.invert is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp
+      );
+    }
+
+    function hasActivePaidSubscription(userId) {
+      return exists(/databases/$(database)/documents/subscriptions/$(userId)) &&
+        get(/databases/$(database)/documents/subscriptions/$(userId)).data.userId == request.auth.uid &&
+        get(/databases/$(database)/documents/subscriptions/$(userId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/subscriptions/$(userId)).data.planId in ['rupee', 'pro', 'ultra'];
+    }
+
+    // 4. Collection Match Blocks
+    match /subscriptions/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidSubscription(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidSubscription(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Change plan, currency, or billing cycle
+          (
+            incoming().status == 'active' &&
+            incoming().cancelAtPeriodEnd == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'planId', 'billingCycle', 'status', 'cancelAtPeriodEnd',
+              'priceCents', 'currency', 'periodMonths', 'updatedAt'
+            ])
+          ) ||
+          // Action: Schedule cancellation
+          (
+            existing().status == 'active' &&
+            incoming().status == 'canceled' &&
+            incoming().cancelAtPeriodEnd == true &&
+            incoming().planId == existing().planId &&
+            incoming().billingCycle == existing().billingCycle &&
+            incoming().priceCents == existing().priceCents &&
+            incoming().currency == existing().currency &&
+            incoming().periodMonths == existing().periodMonths &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelAtPeriodEnd', 'updatedAt'
+            ])
+          ) ||
+          // Action: Reactivate canceled subscription
+          (
+            existing().status == 'canceled' &&
+            incoming().status == 'active' &&
+            incoming().cancelAtPeriodEnd == false &&
+            incoming().planId == existing().planId &&
+            incoming().billingCycle == existing().billingCycle &&
+            incoming().priceCents == existing().priceCents &&
+            incoming().currency == existing().currency &&
+            incoming().periodMonths == existing().periodMonths &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelAtPeriodEnd', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      // Immutable billing receipts scoped under user's subscription
+      match /invoices/{invoiceId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(invoiceId) &&
+          existing().userId == request.auth.uid;
+
+        allow list: if isOwner(userId) &&
+          existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(invoiceId) &&
+          isValidSubscriptionInvoice(incoming(), userId, invoiceId) &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/subscriptions/$(userId)) &&
+          getAfter(/databases/$(database)/documents/subscriptions/$(userId)).data.planId == incoming().planId &&
+          getAfter(/databases/$(database)/documents/subscriptions/$(userId)).data.billingCycle == incoming().billingCycle &&
+          getAfter(/databases/$(database)/documents/subscriptions/$(userId)).data.currency == incoming().currency;
+
+        allow update, delete: if false;
+      }
+
+      // Cloud-synced portrait presets gated to active Pro & Ultra subscribers
+      match /presets/{presetId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          existing().userId == request.auth.uid;
+
+        allow list: if isOwner(userId) &&
+          existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          isValidStudioPreset(incoming(), userId, presetId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasActivePaidSubscription(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          isValidStudioPreset(incoming(), userId, presetId) &&
+          incoming().presetId == existing().presetId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'renderMode', 'colorMode', 'glyphPreset',
+            'cellSize', 'bloomIntensity', 'motionTrail',
+            'scanlines', 'mirror', 'invert', 'updatedAt'
+          ]) &&
+          hasActivePaidSubscription(userId);
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          existing().userId == request.auth.uid;
+      }
+    }
+  }
+}

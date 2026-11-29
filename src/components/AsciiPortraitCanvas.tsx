@@ -3,6 +3,7 @@ import {
   AsciiSettings,
   ColorMode,
   GLYPH_PRESETS,
+  GlyphPresetId,
   PortraitSourceMode,
   RenderMode,
 } from '../types/ascii';
@@ -208,10 +209,40 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
   });
 
   const revealStartRef = useRef<number>(performance.now());
+  const prevGlyphPresetRef = useRef<GlyphPresetId>(settings.glyphPreset);
+  const presetMorphRef = useRef<{
+    fromPreset: GlyphPresetId;
+    toPreset: GlyphPresetId;
+    startTime: number;
+    durationMs: number;
+    active: boolean;
+  }>({
+    fromPreset: settings.glyphPreset,
+    toPreset: settings.glyphPreset,
+    startTime: 0,
+    durationMs: 780,
+    active: false,
+  });
   const settingsRef = useRef<AsciiSettings>(settings);
   settingsRef.current = settings;
   const audioMetricsFnRef = useRef(getAudioMetrics);
   audioMetricsFnRef.current = getAudioMetrics;
+  const shakeRef = useRef<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    lastImpulseAt: number;
+    lastFrameAt: number;
+  }>({
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    lastImpulseAt: 0,
+    lastFrameAt: 0,
+  });
+  const sphereBlendRef = useRef<number>(settings.spherical ? 1 : 0);
 
   const prefersReducedMotion = useRef<boolean>(false);
 
@@ -268,6 +299,24 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
       tCtx?.clearRect(0, 0, trailCanvasRef.current.width, trailCanvasRef.current.height);
     }
   }, [revealSeed]);
+
+  useEffect(() => {
+    const prevPreset = prevGlyphPresetRef.current;
+    if (prevPreset !== settings.glyphPreset) {
+      if (settings.renderMode === 'ascii' && !prefersReducedMotion.current) {
+        presetMorphRef.current = {
+          fromPreset: prevPreset,
+          toPreset: settings.glyphPreset,
+          startTime: performance.now(),
+          durationMs: 780,
+          active: true,
+        };
+      } else {
+        presetMorphRef.current.active = false;
+      }
+      prevGlyphPresetRef.current = settings.glyphPreset;
+    }
+  }, [settings.glyphPreset, settings.renderMode]);
 
   const sampleMediaToGrid = useCallback(
     (
@@ -569,6 +618,21 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
         const rampLen = ramp.length;
 
         const reduced = prefersReducedMotion.current;
+        const morph = presetMorphRef.current;
+        let morphRaw = 1;
+        let fromRamp = ramp;
+        let morphing = false;
+        if (morph.active && !isDots && !reduced) {
+          morphRaw = (now - morph.startTime) / morph.durationMs;
+          if (morphRaw >= 1) {
+            morph.active = false;
+            morphRaw = 1;
+          } else {
+            morphing = true;
+            fromRamp = GLYPH_PRESETS[morph.fromPreset].ramp;
+          }
+        }
+        const fromRampLen = fromRamp.length;
         const elapsedSec = (now - revealStartRef.current) / 1000;
         const revealDuration = reduced ? 0.01 : 3.6;
         const revealProgress = Math.min(1.28, elapsedSec / revealDuration);
@@ -603,14 +667,111 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
         panRef.current.x = Math.max(-maxPanX, Math.min(maxPanX, panRef.current.x));
         panRef.current.y = Math.max(-maxPanY, Math.min(maxPanY, panRef.current.y));
 
-        const drawOriginX = offsetX + panRef.current.x;
-        const drawOriginY = offsetY + panRef.current.y;
+        // Subtle spring-damped 2-6px micro-jolt screen shake on sudden sound peaks & bass hits
+        const shake = shakeRef.current;
+        const dt = Math.min(0.05, Math.max(0.001, (now - (shake.lastFrameAt || now)) / 1000));
+        shake.lastFrameAt = now;
 
-        // Viewport cell culling for 60fps performance at high zoom
-        const startY = Math.max(0, Math.floor((-cellH - drawOriginY) / cellH));
-        const endY = Math.min(rows - 1, Math.ceil((viewportH + cellH - drawOriginY) / cellH));
-        const startX = Math.max(0, Math.floor((-cellW - drawOriginX) / cellW));
-        const endX = Math.min(cols - 1, Math.ceil((viewportW + cellW - drawOriginX) / cellW));
+        if (currentSettings.soundReactive && currentSettings.soundShake && !reduced) {
+          if ((audioPeak > 0.32 || audioBass > 0.65) && now - shake.lastImpulseAt > 90) {
+            const impact = Math.min(
+              1,
+              Math.max(audioPeak * 1.15, (audioBass - 0.5) * 1.6)
+            );
+            const kick = 2 + impact * 4; // 2..6px target impulse scale
+            const angle = now * 0.17 + audioBass * 11.3;
+            shake.vx += Math.cos(angle) * kick * 24;
+            shake.vy += Math.sin(angle) * kick * 24;
+            shake.lastImpulseAt = now;
+          }
+          const ax = -280 * shake.x - 18 * shake.vx;
+          const ay = -280 * shake.y - 18 * shake.vy;
+          shake.vx += ax * dt;
+          shake.vy += ay * dt;
+          shake.x += shake.vx * dt;
+          shake.y += shake.vy * dt;
+          const mag = Math.hypot(shake.x, shake.y);
+          if (mag > 6) {
+            shake.x = (shake.x / mag) * 6;
+            shake.y = (shake.y / mag) * 6;
+          }
+        } else if (Math.abs(shake.x) > 0.01 || Math.abs(shake.y) > 0.01) {
+          shake.x *= 0.72;
+          shake.y *= 0.72;
+          shake.vx = 0;
+          shake.vy = 0;
+          if (Math.hypot(shake.x, shake.y) <= 0.02) {
+            shake.x = 0;
+            shake.y = 0;
+          }
+        } else {
+          shake.x = 0;
+          shake.y = 0;
+          shake.vx = 0;
+          shake.vy = 0;
+        }
+
+        const drawOriginX = offsetX + panRef.current.x + shake.x;
+        const drawOriginY = offsetY + panRef.current.y + shake.y;
+
+        // Smoothly interpolate spherical projection blend (0 = planar, 1 = 3D sphere)
+        const targetSphere = currentSettings.spherical ? 1 : 0;
+        if (reduced) {
+          sphereBlendRef.current = targetSphere;
+        } else {
+          sphereBlendRef.current += (targetSphere - sphereBlendRef.current) * 0.14;
+          if (Math.abs(targetSphere - sphereBlendRef.current) < 0.002) {
+            sphereBlendRef.current = targetSphere;
+          }
+        }
+        const sphereBlend = sphereBlendRef.current;
+        const sphereCx = drawOriginX + grid.drawWidth * 0.5;
+        const sphereCy = drawOriginY + grid.drawHeight * 0.5;
+        const sphereR = Math.min(grid.drawWidth, grid.drawHeight) * 0.485;
+        const sphereYaw =
+          (ptr.active ? ((ptr.x - sphereCx) / Math.max(1, sphereR)) * 0.22 : 0) +
+          (motionAmp > 0 ? Math.sin(timeSec * 0.65) * 0.15 * motionAmp : 0);
+
+        // Viewport cell culling (disable tight rectangular cull while spherical warps edges inward)
+        const startY =
+          sphereBlend > 0.01
+            ? 0
+            : Math.max(0, Math.floor((-cellH - drawOriginY) / cellH));
+        const endY =
+          sphereBlend > 0.01
+            ? rows - 1
+            : Math.min(rows - 1, Math.ceil((viewportH + cellH - drawOriginY) / cellH));
+        const startX =
+          sphereBlend > 0.01
+            ? 0
+            : Math.max(0, Math.floor((-cellW - drawOriginX) / cellW));
+        const endX =
+          sphereBlend > 0.01
+            ? cols - 1
+            : Math.min(cols - 1, Math.ceil((viewportW + cellW - drawOriginX) / cellW));
+
+        if (sphereBlend > 0.04) {
+          oCtx.save();
+          const rimGrad = oCtx.createRadialGradient(
+            sphereCx - sphereR * 0.24,
+            sphereCy - sphereR * 0.24,
+            sphereR * 0.2,
+            sphereCx,
+            sphereCy,
+            sphereR * 1.03
+          );
+          rimGrad.addColorStop(0, `rgba(125, 211, 252, ${0.04 * sphereBlend})`);
+          rimGrad.addColorStop(0.84, `rgba(56, 189, 248, ${0.06 * sphereBlend})`);
+          rimGrad.addColorStop(1, `rgba(56, 189, 248, ${0.18 * sphereBlend})`);
+          oCtx.strokeStyle = `rgba(148, 163, 184, ${0.18 * sphereBlend})`;
+          oCtx.lineWidth = 1.2;
+          oCtx.fillStyle = rimGrad;
+          oCtx.beginPath();
+          oCtx.arc(sphereCx, sphereCy, sphereR * 1.01, 0, Math.PI * 2);
+          oCtx.fill();
+          oCtx.stroke();
+          oCtx.restore();
+        }
 
         for (let y = startY; y <= endY; y++) {
           const ny = y / Math.max(1, rows - 1);
@@ -679,13 +840,33 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 
             let drawX = px;
             let drawY = py;
+            let sphereScale = 1;
+            if (sphereBlend > 0.005) {
+              const lat = (cell.ny - 0.5) * 2 * (Math.PI * 0.46);
+              const lon = (cell.nx - 0.5) * 2 * (Math.PI * 0.46) + sphereYaw;
+              const sx = Math.cos(lat) * Math.sin(lon);
+              const sy = Math.sin(lat);
+              const sz = Math.cos(lat) * Math.cos(lon);
+              if (sz <= 0.02 && sphereBlend > 0.85) {
+                continue;
+              }
+              const targetX = sphereCx + sx * sphereR;
+              const targetY = sphereCy + sy * sphereR;
+              drawX = px + (targetX - px) * sphereBlend;
+              drawY = py + (targetY - py) * sphereBlend;
+              const depthFactor = Math.max(0, sz);
+              const limbShade = 0.32 + 0.68 * Math.pow(depthFactor, 0.52);
+              finalLum *= 1 - sphereBlend * (1 - limbShade);
+              sphereScale = 1 - sphereBlend * 0.38 * (1 - depthFactor);
+            }
+
             if (audioVol > 0.03) {
               const jitterAmp = (audioVol * 2.4 + audioPeak * 3.8) * (0.4 + cell.edge * 0.6);
               drawX += Math.sin(timeSec * 34 + cell.phase * 5.0) * jitterAmp;
               drawY += Math.cos(timeSec * 29 + cell.phase * 3.7) * jitterAmp;
             }
             if (pointerInfluence > 0.02) {
-              const angle = Math.atan2(py - ptr.y, px - ptr.x);
+              const angle = Math.atan2(drawY - ptr.y, drawX - ptr.x);
               const push = pointerInfluence * 5.5;
               drawX += Math.cos(angle) * push;
               drawY += Math.sin(angle) * push;
@@ -711,13 +892,28 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
                 maxDotRadius *
                   Math.pow(finalLum, 0.78) *
                   pulseScale *
+                  sphereScale *
                   (1 + sparkBoost * 0.22 + pointerInfluence * 0.18)
               );
               oCtx.beginPath();
               oCtx.arc(drawX, drawY, radius, 0, Math.PI * 2);
               oCtx.fill();
             } else {
+              let morphT = 1;
+              if (morphing) {
+                const wavePos =
+                  cell.nx * 0.45 + cell.ny * 0.35 + (cell.phase / (Math.PI * 2)) * 0.2;
+                const band = 0.34;
+                const rawCellT = Math.max(
+                  0,
+                  Math.min(1, (morphRaw * (1 + band) - wavePos) / band)
+                );
+                morphT = rawCellT * rawCellT * (3 - 2 * rawCellT);
+              }
+
               let char = ' ';
+              let prevChar = ' ';
+
               if (deltaReveal < 0.16 && !reduced) {
                 const settleT = deltaReveal / 0.16;
                 const scrambleTick = Math.floor(timeSec * 26 + idx * 0.37);
@@ -754,11 +950,50 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
                     Math.max(1, Math.floor(glyphVal * (rampLen - 1)))
                   );
                   char = ramp[rampIdx];
+                  if (morphing && morphT < 0.98) {
+                    const prevIdx = Math.min(
+                      fromRampLen - 1,
+                      Math.max(1, Math.floor(glyphVal * (fromRampLen - 1)))
+                    );
+                    prevChar = fromRamp[prevIdx];
+                  }
                 }
               }
 
-              if (char === ' ') continue;
-              oCtx.fillText(char, drawX, drawY);
+              const useSpherePerspective = sphereBlend > 0.02 && sphereScale < 0.985;
+              if (useSpherePerspective) {
+                oCtx.save();
+                oCtx.translate(drawX, drawY);
+                oCtx.scale(sphereScale, sphereScale);
+              }
+              const glyphX = useSpherePerspective ? 0 : drawX;
+              const glyphY = useSpherePerspective ? 0 : drawY;
+
+              if (morphing && morphT < 0.98 && deltaReveal >= 0.16) {
+                if (morphT <= 0.02) {
+                  if (prevChar !== ' ') {
+                    oCtx.fillText(prevChar, glyphX, glyphY);
+                  }
+                } else {
+                  const crest = Math.sin(morphT * Math.PI);
+                  const sheenY = crest * 0.7;
+                  if (prevChar !== ' ' && prevChar !== char) {
+                    oCtx.globalAlpha = 1 - morphT;
+                    oCtx.fillText(prevChar, glyphX, glyphY - sheenY);
+                  }
+                  if (char !== ' ') {
+                    oCtx.globalAlpha = prevChar === char ? 1 : morphT;
+                    oCtx.fillText(char, glyphX, glyphY + (prevChar === char ? 0 : sheenY));
+                  }
+                  oCtx.globalAlpha = 1;
+                }
+              } else if (char !== ' ') {
+                oCtx.fillText(char, glyphX, glyphY);
+              }
+
+              if (useSpherePerspective) {
+                oCtx.restore();
+              }
             }
           }
         }

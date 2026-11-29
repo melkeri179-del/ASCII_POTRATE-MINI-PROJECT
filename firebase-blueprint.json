@@ -1,0 +1,262 @@
+{
+  "entities": {
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Active workspace subscription plan and billing status for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID owning this subscription."
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["free", "rupee", "pro", "ultra"],
+          "maxLength": 16,
+          "description": "Subscription tier identifier."
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "annual"],
+          "maxLength": 16,
+          "description": "Billing cadence for the active plan."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "canceled"],
+          "maxLength": 16,
+          "description": "Current subscription lifecycle status."
+        },
+        "cancelAtPeriodEnd": {
+          "type": "boolean",
+          "description": "Whether the subscription is scheduled to cancel instead of renewing."
+        },
+        "priceCents": {
+          "type": "integer",
+          "description": "Canonical plan price in minor currency units (USD cents or INR paise) matching planId and billingCycle."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "INR"],
+          "maxLength": 3,
+          "description": "ISO currency code."
+        },
+        "periodMonths": {
+          "type": "integer",
+          "description": "Billing interval length in months (1 or 12)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when subscription record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when subscription record was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "planId",
+        "billingCycle",
+        "status",
+        "cancelAtPeriodEnd",
+        "priceCents",
+        "currency",
+        "periodMonths",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubscriptionInvoice": {
+      "title": "SubscriptionInvoice",
+      "description": "Immutable subscription billing event and receipt record for a user.",
+      "type": "object",
+      "properties": {
+        "invoiceId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique invoice identifier matching the document ID."
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID owning this invoice."
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["free", "rupee", "pro", "ultra"],
+          "maxLength": 16,
+          "description": "Plan identifier associated with the billing event."
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "annual"],
+          "maxLength": 16,
+          "description": "Billing cycle associated with the event."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["subscribe", "upgrade", "downgrade", "cancel", "reactivate"],
+          "maxLength": 16,
+          "description": "Subscription lifecycle action recorded."
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Charge or credit amount in minor currency units (USD cents or INR paise)."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "INR"],
+          "maxLength": 3,
+          "description": "ISO currency code."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["paid", "void"],
+          "maxLength": 16,
+          "description": "Receipt settlement status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invoice was issued."
+        }
+      },
+      "required": [
+        "invoiceId",
+        "userId",
+        "planId",
+        "billingCycle",
+        "action",
+        "amountCents",
+        "currency",
+        "status",
+        "createdAt"
+      ]
+    },
+    "StudioPreset": {
+      "title": "StudioPreset",
+      "description": "Saved portrait rendering preset synced to Firestore for Pro and Ultra subscribers.",
+      "type": "object",
+      "properties": {
+        "presetId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique preset identifier matching the document ID."
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID owning this saved preset."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "User-provided preset display name."
+        },
+        "renderMode": {
+          "type": "string",
+          "enum": ["dots", "ascii"],
+          "maxLength": 16,
+          "description": "Portrait render mode."
+        },
+        "colorMode": {
+          "type": "string",
+          "enum": ["chromatic", "original", "warm", "cool", "mono"],
+          "maxLength": 16,
+          "description": "Portrait color palette."
+        },
+        "glyphPreset": {
+          "type": "string",
+          "enum": ["detailed", "standard", "minimalist", "blocky", "binary"],
+          "maxLength": 16,
+          "description": "ASCII glyph ramp preset."
+        },
+        "cellSize": {
+          "type": "integer",
+          "description": "Grid cell size in pixels (6..16)."
+        },
+        "bloomIntensity": {
+          "type": "number",
+          "description": "Post-processing bloom intensity (0..1.5)."
+        },
+        "motionTrail": {
+          "type": "number",
+          "description": "Persistent motion trail factor (0..0.94)."
+        },
+        "scanlines": {
+          "type": "boolean",
+          "description": "CRT scanline overlay toggle."
+        },
+        "mirror": {
+          "type": "boolean",
+          "description": "Horizontal source mirror toggle."
+        },
+        "invert": {
+          "type": "boolean",
+          "description": "Brightness inversion toggle."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preset was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preset was last updated."
+        }
+      },
+      "required": [
+        "presetId",
+        "userId",
+        "name",
+        "renderMode",
+        "colorMode",
+        "glyphPreset",
+        "cellSize",
+        "bloomIntensity",
+        "motionTrail",
+        "scanlines",
+        "mirror",
+        "invert",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/subscriptions/{userId}": {
+      "schema": {
+        "$ref": "#/entities/Subscription"
+      },
+      "description": "User-owned active subscription record keyed by Firebase Auth UID."
+    },
+    "/subscriptions/{userId}/invoices/{invoiceId}": {
+      "schema": {
+        "$ref": "#/entities/SubscriptionInvoice"
+      },
+      "description": "Immutable billing receipts scoped under the subscriber's subscription document."
+    },
+    "/subscriptions/{userId}/presets/{presetId}": {
+      "schema": {
+        "$ref": "#/entities/StudioPreset"
+      },
+      "description": "Cloud-synced ASCII portrait presets gated to active Pro and Ultra subscribers."
+    }
+  }
+}
