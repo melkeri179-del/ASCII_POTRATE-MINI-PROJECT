@@ -19,7 +19,7 @@ export interface ThreeEngineOptions {
   portraitSrc: string;
 }
 
-const VOXEL_GRID = 20;
+const VOXEL_GRID = 80;
 const VOXEL_COUNT = VOXEL_GRID * VOXEL_GRID;
 
 // Module-scope pre-allocated math scratchpads (zero GC in loop)
@@ -31,7 +31,6 @@ const _quatFlat = new THREE.Quaternion();
 const _quatSphere = new THREE.Quaternion();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
-const _paletteTint = new THREE.Color();
 
 interface PaletteSpec {
   bg: number;
@@ -163,18 +162,15 @@ export class ThreeStageGameEngine {
   private pedestalRig: ReturnType<typeof createSculpturePedestalGroup>;
   private voxelMesh: THREE.InstancedMesh;
   private voxelLum = new Float32Array(VOXEL_COUNT);
-  private voxelColors: Array<[number, number, number]> = Array.from(
-    { length: VOXEL_COUNT },
-    () => [0.38, 0.78, 0.98]
-  );
   private palette: StagePalette = 'prism';
+  private imageAspect = 1;
   private explodeTarget = 0;
   private explodeCurrent = 0;
   private sphereMorphTarget = 0;
   private sphereMorphCurrent = 0;
   private resettingCamera = false;
-  private defaultCamPos = new THREE.Vector3(4.5, 3.6, 6.8);
-  private defaultTarget = new THREE.Vector3(0, 2.45, 0);
+  private defaultCamPos = new THREE.Vector3(2.1, 3.15, 5.5);
+  private defaultTarget = new THREE.Vector3(0, 2.75, 0);
 
   private resizeObserver: ResizeObserver;
 
@@ -233,8 +229,8 @@ export class ThreeStageGameEngine {
     this.hemiLight = new THREE.HemisphereLight(spec.hemiSky, spec.hemiGround, 0.95);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(spec.key, 2.0);
-    this.keyLight.position.set(8, 15, 11);
+    this.keyLight = new THREE.DirectionalLight(spec.key, 2.25);
+    this.keyLight.position.set(6, 12, 14);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 2;
@@ -248,11 +244,11 @@ export class ThreeStageGameEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    this.rimLightA = new THREE.DirectionalLight(spec.rimA, 1.5);
+    this.rimLightA = new THREE.DirectionalLight(spec.rimA, 1.35);
     this.rimLightA.position.set(-10, 7, -8);
     this.scene.add(this.rimLightA);
 
-    this.rimLightB = new THREE.DirectionalLight(spec.rimB, 1.35);
+    this.rimLightB = new THREE.DirectionalLight(spec.rimB, 1.25);
     this.rimLightB.position.set(10, 5, -9);
     this.scene.add(this.rimLightB);
 
@@ -304,17 +300,16 @@ export class ThreeStageGameEngine {
     );
     this.scene.add(this.pedestalRig.group);
 
-    const voxelGeo = new THREE.BoxGeometry(0.16, 0.16, 0.18);
-    const voxelMat = new THREE.MeshPhysicalMaterial({
+    const voxelGeo = new THREE.BoxGeometry(0.0435, 0.0435, 0.1);
+    const voxelMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.24,
-      metalness: 0.34,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.18,
-      iridescence: 0.35,
+      roughness: 0.62,
+      metalness: 0.02,
+      envMapIntensity: 0.25,
     });
     this.voxelMesh = new THREE.InstancedMesh(voxelGeo, voxelMat, VOXEL_COUNT);
-    this.voxelMesh.castShadow = !this.isSoftwareGl;
+    this.voxelMesh.castShadow = false;
+    this.voxelMesh.receiveShadow = false;
     this.voxelMesh.frustumCulled = false;
     this.pedestalRig.matrixFrame.add(this.voxelMesh);
 
@@ -342,12 +337,17 @@ export class ThreeStageGameEngine {
         const lum = Math.max(0.08, 1 - dist * 0.85);
         const idx = y * VOXEL_GRID + x;
         this.voxelLum[idx] = lum;
-        this.voxelColors[idx] = [
+        _color.setRGB(
           0.35 + (x / VOXEL_GRID) * 0.6,
           0.35 + lum * 0.55,
           0.5 + (y / VOXEL_GRID) * 0.45,
-        ];
+          THREE.SRGBColorSpace
+        );
+        this.voxelMesh.setColorAt(idx, _color);
       }
+    }
+    if (this.voxelMesh.instanceColor) {
+      this.voxelMesh.instanceColor.needsUpdate = true;
     }
   }
 
@@ -356,16 +356,36 @@ export class ThreeStageGameEngine {
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (this.disposed) return;
+      this.imageAspect = THREE.MathUtils.clamp(
+        img.width / Math.max(1, img.height),
+        0.58,
+        1.68
+      );
+
+      // Two-step high-quality downsampling preserves fine facial & edge clarity
+      let sourceDrawable: CanvasImageSource = img;
+      if (img.width > VOXEL_GRID * 2 || img.height > VOXEL_GRID * 2) {
+        const midCanvas = document.createElement('canvas');
+        midCanvas.width = VOXEL_GRID * 2;
+        midCanvas.height = VOXEL_GRID * 2;
+        const midCtx = midCanvas.getContext('2d');
+        if (midCtx) {
+          midCtx.imageSmoothingEnabled = true;
+          midCtx.imageSmoothingQuality = 'high';
+          midCtx.drawImage(img, 0, 0, midCanvas.width, midCanvas.height);
+          sourceDrawable = midCanvas;
+        }
+      }
+
       const sampleCanvas = document.createElement('canvas');
       sampleCanvas.width = VOXEL_GRID;
       sampleCanvas.height = VOXEL_GRID;
       const ctx = sampleCanvas.getContext('2d');
       if (!ctx) return;
 
-      const minDim = Math.min(img.width, img.height);
-      const sx = (img.width - minDim) * 0.5;
-      const sy = (img.height - minDim) * 0.35;
-      ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, VOXEL_GRID, VOXEL_GRID);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(sourceDrawable, 0, 0, VOXEL_GRID, VOXEL_GRID);
       const pixels = ctx.getImageData(0, 0, VOXEL_GRID, VOXEL_GRID).data;
 
       for (let row = 0; row < VOXEL_GRID; row++) {
@@ -374,20 +394,29 @@ export class ThreeStageGameEngine {
           const r = pixels[pIdx] / 255;
           const g = pixels[pIdx + 1] / 255;
           const b = pixels[pIdx + 2] / 255;
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          const boostedLum = Math.min(1, Math.max(0.06, (lum - 0.08) * 1.25));
+          const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          const boostedLum = Math.min(1, Math.max(0.04, (lum - 0.03) * 1.12));
 
-          // Boost saturation so portrait tones read richly in 3D space
-          const avg = (r + g + b) / 3;
-          const sat = 1.45;
-          const vr = Math.min(1, Math.max(0.08, avg + (r - avg) * sat + boostedLum * 0.18));
-          const vg = Math.min(1, Math.max(0.08, avg + (g - avg) * sat + boostedLum * 0.16));
-          const vb = Math.min(1, Math.max(0.08, avg + (b - avg) * sat + boostedLum * 0.2));
+          // Crisp contrast + clean vivid saturation without washing out image details
+          const contrast = 1.1;
+          const cr = Math.min(1, Math.max(0, (r - 0.5) * contrast + 0.5));
+          const cg = Math.min(1, Math.max(0, (g - 0.5) * contrast + 0.5));
+          const cb = Math.min(1, Math.max(0, (b - 0.5) * contrast + 0.5));
+
+          const avg = (cr + cg + cb) / 3;
+          const sat = 1.28;
+          const vr = Math.min(1, Math.max(0.02, avg + (cr - avg) * sat));
+          const vg = Math.min(1, Math.max(0.02, avg + (cg - avg) * sat));
+          const vb = Math.min(1, Math.max(0.02, avg + (cb - avg) * sat));
 
           const vIdx = row * VOXEL_GRID + col;
           this.voxelLum[vIdx] = boostedLum;
-          this.voxelColors[vIdx] = [vr, vg, vb];
+          _color.setRGB(vr, vg, vb, THREE.SRGBColorSpace);
+          this.voxelMesh.setColorAt(vIdx, _color);
         }
+      }
+      if (this.voxelMesh.instanceColor) {
+        this.voxelMesh.instanceColor.needsUpdate = true;
       }
     };
     img.src = src;
@@ -492,11 +521,18 @@ export class ThreeStageGameEngine {
     );
     const m = this.sphereMorphCurrent;
 
+    const aspectX = this.imageAspect >= 1 ? 1 : this.imageAspect;
+    const aspectY = this.imageAspect >= 1 ? 1 / this.imageAspect : 1;
+
     // Smoothly collapse flat backing frame & bezel when morphed into spherical globe
     const frameScale = Math.max(0, 1 - m * 1.45);
     this.pedestalRig.backingGroup.visible = frameScale > 0.01;
     if (this.pedestalRig.backingGroup.visible) {
-      this.pedestalRig.backingGroup.scale.setScalar(frameScale);
+      this.pedestalRig.backingGroup.scale.set(
+        frameScale * aspectX,
+        frameScale * aspectY,
+        frameScale
+      );
     }
 
     // Pedestal gentle motion & exploded separation
@@ -504,7 +540,7 @@ export class ThreeStageGameEngine {
     this.pedestalRig.coreMesh.rotation.y = elapsed * 0.85;
     this.pedestalRig.coreMesh.position.y = 0.96 + this.explodeCurrent * 0.45;
     this.pedestalRig.matrixFrame.position.y = 2.95 + this.explodeCurrent * 0.85;
-    const planarRotY = Math.sin(elapsed * 0.45) * 0.1;
+    const planarRotY = Math.sin(elapsed * 0.45) * 0.05;
     const sphereRotY = elapsed * 0.35;
     this.pedestalRig.matrixFrame.rotation.y = THREE.MathUtils.lerp(
       planarRotY,
@@ -512,74 +548,58 @@ export class ThreeStageGameEngine {
       m
     );
 
-    const spec = PALETTES[this.palette];
-    const [trA, tgA, tbA] = spec.tintA;
-    const [trB, tgB, tbB] = spec.tintB;
-
-    // Update 400 voxel instances cleanly using pre-allocated scratchpads
-    const span = 3.45;
-    const step = span / VOXEL_GRID;
+    // Update 80x80 voxel instances cleanly using pre-allocated scratchpads
+    const span = 3.5;
+    const stepX = (span * aspectX) / VOXEL_GRID;
+    const stepY = (span * aspectY) / VOXEL_GRID;
     const half = (VOXEL_GRID - 1) * 0.5;
+    const flatScaleX = 0.97 * aspectX;
+    const flatScaleY = 0.97 * aspectY;
+    const waveAmp = 0.01 + this.explodeCurrent * 0.06;
+
     for (let row = 0; row < VOXEL_GRID; row++) {
       const lat = ((half - row) / half) * (Math.PI * 0.44);
       const cosLat = Math.cos(lat);
       const sinLat = Math.sin(lat);
-      const ny = row / (VOXEL_GRID - 1);
 
       for (let col = 0; col < VOXEL_GRID; col++) {
         const idx = row * VOXEL_GRID + col;
         const lum = this.voxelLum[idx];
-        const nx = col / (VOXEL_GRID - 1);
-        const wave = Math.sin(elapsed * 2.2 + col * 0.35 + row * 0.25) * 0.08;
-        const depth = 0.25 + lum * (1.8 + this.explodeCurrent * 2.4) + wave;
-        const zPop = this.explodeCurrent * lum * 0.9;
+        const wave = Math.sin(elapsed * 2.2 + col * 0.14 + row * 0.12) * waveAmp;
+        const depth = 0.2 + lum * (0.55 + this.explodeCurrent * 3.2) + wave;
+        const zPop = this.explodeCurrent * lum * 0.95;
 
-        _posFlat.set((col - half) * step, (half - row) * step, depth * 0.09 + zPop);
+        _posFlat.set((col - half) * stepX, (half - row) * stepY, depth * 0.045 + zPop);
 
         if (m > 0.001) {
-          const lon = ((col - half) / half) * (Math.PI * 0.92);
+          const lon = ((col - half) / half) * (Math.PI * 0.9);
           _normSphere.set(cosLat * Math.sin(lon), sinLat, cosLat * Math.cos(lon)).normalize();
           const sphereRadius =
-            1.42 + lum * (0.36 + this.explodeCurrent * 0.68) + wave * 0.45 + zPop * 0.35;
+            1.44 + lum * (0.2 + this.explodeCurrent * 0.65) + wave * 0.35 + zPop * 0.35;
           _posSphere.copy(_normSphere).multiplyScalar(sphereRadius);
           _quatSphere.setFromUnitVectors(_upZ, _normSphere);
 
           _dummy.position.copy(_posFlat).lerp(_posSphere, m);
           _dummy.quaternion.copy(_quatFlat).slerp(_quatSphere, m);
 
-          const sphereW = 0.8 * Math.max(0.35, cosLat);
-          const sphereD = Math.max(0.22, depth * 0.72);
+          const sphereW = 0.96 * Math.max(0.28, cosLat);
+          const sphereD = Math.max(0.2, depth * 0.75);
           _dummy.scale.set(
-            THREE.MathUtils.lerp(0.92, sphereW, m),
-            THREE.MathUtils.lerp(0.92, 0.8, m),
-            THREE.MathUtils.lerp(Math.max(0.15, depth), sphereD, m)
+            THREE.MathUtils.lerp(flatScaleX, sphereW, m),
+            THREE.MathUtils.lerp(flatScaleY, 0.96, m),
+            THREE.MathUtils.lerp(Math.max(0.18, depth), sphereD, m)
           );
         } else {
           _dummy.position.copy(_posFlat);
           _dummy.quaternion.identity();
-          _dummy.scale.set(0.92, 0.92, Math.max(0.15, depth));
+          _dummy.scale.set(flatScaleX, flatScaleY, Math.max(0.18, depth));
         }
 
         _dummy.updateMatrix();
         this.voxelMesh.setMatrixAt(idx, _dummy.matrix);
-
-        // Blend source portrait colors with colorful palette gradient harmony
-        const [cr, cg, cb] = this.voxelColors[idx];
-        const gradMix = Math.min(1, Math.max(0, nx * 0.6 + ny * 0.4 + Math.sin(elapsed * 0.9 + nx * 3) * 0.14));
-        const pr = trA + (trB - trA) * gradMix;
-        const pg = tgA + (tgB - tgA) * gradMix;
-        const pb = tbA + (tbB - tbA) * gradMix;
-
-        _color.setRGB(cr, cg, cb);
-        _paletteTint.setRGB(pr, pg, pb);
-        _color.lerp(_paletteTint, 0.44);
-        this.voxelMesh.setColorAt(idx, _color);
       }
     }
     this.voxelMesh.instanceMatrix.needsUpdate = true;
-    if (this.voxelMesh.instanceColor) {
-      this.voxelMesh.instanceColor.needsUpdate = true;
-    }
 
     if (this.resettingCamera) {
       const alpha = 1 - Math.exp(-6 * dt);
