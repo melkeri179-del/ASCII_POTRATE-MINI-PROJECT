@@ -2,7 +2,8 @@
   "name": "Living ASCII Portrait",
   "description": "An interactive real-time Living ASCII Portrait canvas that materializes and animates monochrome portraits out of shimmering monospace glyphs.",
   "requestFramePermissions": [
-    "camera"
+    "camera",
+    "microphone"
   ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

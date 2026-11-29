@@ -7,6 +7,7 @@ import { GmailModal } from './components/GmailModal';
 import { ThreeStageGame } from './components/ThreeStageGame';
 import { AiStudioModal } from './components/AiStudioModal';
 import { initAuth, logout } from './lib/gmailAuth';
+import { SoundReactiveController } from './lib/soundReactive';
 import {
   AsciiSettings,
   DEFAULT_ASCII_SETTINGS,
@@ -25,6 +26,7 @@ export function App() {
   const [customImageUrl, setCustomImageUrl] = useState<string | null>(null);
   const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [soundError, setSoundError] = useState<string | null>(null);
   const [revealSeed, setRevealSeed] = useState<number>(1);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [uiHidden, setUiHidden] = useState<boolean>(false);
@@ -40,6 +42,7 @@ export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const asciiExportFnRef = useRef<(() => string) | null>(null);
   const customUrlRef = useRef<string | null>(null);
+  const soundControllerRef = useRef<SoundReactiveController | null>(null);
 
   const stopCameraStream = useCallback(() => {
     setVideoStream((prev) => {
@@ -72,6 +75,7 @@ export function App() {
         URL.revokeObjectURL(customUrlRef.current);
       }
       stopCameraStream();
+      soundControllerRef.current?.stop();
     };
   }, [stopCameraStream]);
 
@@ -159,6 +163,40 @@ export function App() {
       setCameraError(message);
     }
   }, [sourceMode, customImageUrl, stopCameraStream]);
+
+  const handleToggleSoundReactive = useCallback(async () => {
+    setSoundError(null);
+    if (settings.soundReactive) {
+      soundControllerRef.current?.stop();
+      setSettings((prev) => ({ ...prev, soundReactive: false }));
+      return;
+    }
+
+    if (!soundControllerRef.current) {
+      soundControllerRef.current = new SoundReactiveController();
+    }
+
+    try {
+      await soundControllerRef.current.start();
+      setSettings((prev) => ({ ...prev, soundReactive: true }));
+    } catch (err) {
+      soundControllerRef.current.stop();
+      const message =
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Microphone permission was denied. Allow mic access to use Sound Reactive mode.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to access microphone for Sound Reactive mode.';
+      setSoundError(message);
+      setSettings((prev) => ({ ...prev, soundReactive: false }));
+    }
+  }, [settings.soundReactive]);
+
+  const getAudioMetrics = useCallback((sensitivity: number) => {
+    return soundControllerRef.current
+      ? soundControllerRef.current.sample(sensitivity)
+      : { volume: 0, bass: 0, peak: 0 };
+  }, []);
 
   const handleResetDefault = useCallback(() => {
     stopCameraStream();
@@ -342,6 +380,7 @@ export function App() {
             videoStream={videoStream}
             settings={settings}
             revealSeed={revealSeed}
+            getAudioMetrics={getAudioMetrics}
             onCanvasReady={(el) => {
               canvasRef.current = el;
             }}
@@ -361,6 +400,7 @@ export function App() {
             onReplayReveal={() => setRevealSeed((s) => s + 1)}
             onUploadFile={handleUploadFile}
             onToggleCamera={handleToggleCamera}
+            onToggleSoundReactive={handleToggleSoundReactive}
             onResetDefault={handleResetDefault}
             onDownloadPng={handleDownloadPng}
             onOpenGmail={() => setGmailOpen(true)}
@@ -370,6 +410,7 @@ export function App() {
             uiHidden={uiHidden}
             onToggleUiHidden={() => setUiHidden((h) => !h)}
             cameraError={cameraError}
+            soundError={soundError}
           />
         </>
       ) : (

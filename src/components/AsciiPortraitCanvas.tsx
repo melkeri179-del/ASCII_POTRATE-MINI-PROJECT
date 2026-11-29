@@ -6,6 +6,7 @@ import {
   PortraitSourceMode,
   RenderMode,
 } from '../types/ascii';
+import type { AudioReactiveMetrics } from '../lib/soundReactive';
 
 interface AsciiPortraitCanvasProps {
   imageSrc: string;
@@ -13,6 +14,7 @@ interface AsciiPortraitCanvasProps {
   videoStream: MediaStream | null;
   settings: AsciiSettings;
   revealSeed: number;
+  getAudioMetrics?: (sensitivity: number) => AudioReactiveMetrics;
   onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   onAsciiExportReady?: (exportFn: () => string) => void;
   onCameraFrameError?: (message: string) => void;
@@ -149,6 +151,7 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
   videoStream,
   settings,
   revealSeed,
+  getAudioMetrics,
   onCanvasReady,
   onAsciiExportReady,
   onCameraFrameError,
@@ -156,11 +159,18 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
+  const trailCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bloomCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bloomTightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bloomWideCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const scanlinePatternRef = useRef<CanvasPattern | null>(null);
+  const prevTrailContextRef = useRef<{
+    zoom: number;
+    sourceMode: PortraitSourceMode;
+    renderMode: RenderMode;
+    revealSeed: number;
+  }>({ zoom: 1, sourceMode: 'default', renderMode: 'dots', revealSeed: 1 });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
 
@@ -200,6 +210,8 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
   const revealStartRef = useRef<number>(performance.now());
   const settingsRef = useRef<AsciiSettings>(settings);
   settingsRef.current = settings;
+  const audioMetricsFnRef = useRef(getAudioMetrics);
+  audioMetricsFnRef.current = getAudioMetrics;
 
   const prefersReducedMotion = useRef<boolean>(false);
 
@@ -251,6 +263,10 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 
   useEffect(() => {
     revealStartRef.current = performance.now();
+    if (trailCanvasRef.current) {
+      const tCtx = trailCanvasRef.current.getContext('2d');
+      tCtx?.clearRect(0, 0, trailCanvasRef.current.width, trailCanvasRef.current.height);
+    }
   }, [revealSeed]);
 
   const sampleMediaToGrid = useCallback(
@@ -543,8 +559,7 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
       if (!oCtx) return;
 
       oCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      oCtx.fillStyle = '#000000';
-      oCtx.fillRect(0, 0, viewportW, viewportH);
+      oCtx.clearRect(0, 0, viewportW, viewportH);
 
       const grid = gridRef.current;
       if (grid) {
@@ -560,6 +575,14 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 
         const motionAmp = reduced ? 0 : currentSettings.motion;
         const timeSec = now * 0.001;
+
+        const audioMetrics =
+          currentSettings.soundReactive && audioMetricsFnRef.current
+            ? audioMetricsFnRef.current(currentSettings.soundSensitivity ?? 1.2)
+            : { volume: 0, bass: 0, peak: 0 };
+        const audioVol = reduced ? 0 : audioMetrics.volume;
+        const audioBass = reduced ? 0 : audioMetrics.bass;
+        const audioPeak = reduced ? 0 : audioMetrics.peak;
 
         const ptr = pointerRef.current;
         ptr.strength += ((ptr.active ? 1 : 0) - ptr.strength) * 0.12;
@@ -621,6 +644,17 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
               shimmer = (waveA * 0.55 + waveB * 0.45) * 0.055 * motionAmp + scanBoost;
             }
 
+            // Real-time microphone sound reactivity: radial bass ripple + intensity surge
+            let audioLumBoost = 0;
+            if (audioVol > 0.015) {
+              const dxCenter = cell.nx - 0.5;
+              const dyCenter = cell.ny - 0.5;
+              const distCenter = Math.sqrt(dxCenter * dxCenter + dyCenter * dyCenter);
+              const radialWave = Math.sin(distCenter * 11 - timeSec * 8.5);
+              audioLumBoost =
+                audioVol * 0.22 + radialWave * audioBass * 0.12 + audioPeak * 0.14;
+            }
+
             let pointerInfluence = 0;
             if (ptr.strength > 0.01) {
               const dx = px - ptr.x;
@@ -632,16 +666,24 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
               }
             }
 
-            let finalLum = Math.max(0, Math.min(1, v + shimmer + pointerInfluence * 0.22));
-            let sparkBoost = 0;
+            let finalLum = Math.max(
+              0,
+              Math.min(1, v + shimmer + audioLumBoost + pointerInfluence * 0.22)
+            );
+            let sparkBoost = audioPeak * 0.35;
             if (deltaReveal < 0.16 && !reduced) {
               const settleT = deltaReveal / 0.16;
-              sparkBoost = 1 - settleT;
-              finalLum = Math.min(1, finalLum + sparkBoost * 0.42);
+              sparkBoost = Math.max(sparkBoost, 1 - settleT);
+              finalLum = Math.min(1, finalLum + (1 - settleT) * 0.42);
             }
 
             let drawX = px;
             let drawY = py;
+            if (audioVol > 0.03) {
+              const jitterAmp = (audioVol * 2.4 + audioPeak * 3.8) * (0.4 + cell.edge * 0.6);
+              drawX += Math.sin(timeSec * 34 + cell.phase * 5.0) * jitterAmp;
+              drawY += Math.cos(timeSec * 29 + cell.phase * 3.7) * jitterAmp;
+            }
             if (pointerInfluence > 0.02) {
               const angle = Math.atan2(py - ptr.y, px - ptr.x);
               const push = pointerInfluence * 5.5;
@@ -660,9 +702,10 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 
             if (isDots) {
               const pulseScale =
-                motionAmp > 0
+                (motionAmp > 0
                   ? 1 + Math.sin(timeSec * 3.1 + cell.phase * 2.0) * 0.08 * motionAmp
-                  : 1;
+                  : 1) *
+                (1 + audioBass * 0.24);
               const radius = Math.max(
                 0.7,
                 maxDotRadius *
@@ -694,8 +737,16 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
                     Math.sin(timeSec * 3.8 + cell.phase * 3.0) * 0.045 * motionAmp;
                   glyphVal = Math.max(0.08, Math.min(1, glyphVal + microJitter));
                 }
-                if (pointerInfluence > 0.32 && Math.sin(timeSec * 24 + idx) > 0.2) {
-                  const scrambleIdx = Math.floor(timeSec * 18 + idx) % SCRAMBLE_CHARS.length;
+                if (audioVol > 0.04) {
+                  const audioJitter =
+                    Math.sin(timeSec * 22 + cell.phase * 4.0) * (audioVol * 0.22 + audioPeak * 0.18);
+                  glyphVal = Math.max(0.08, Math.min(1, glyphVal + audioJitter));
+                }
+                const scrambleThreshold =
+                  (pointerInfluence > 0.32 && Math.sin(timeSec * 24 + idx) > 0.2) ||
+                  (audioPeak > 0.28 && Math.sin(timeSec * 30 + idx * 1.7) > 0.62 - audioPeak * 0.35);
+                if (scrambleThreshold) {
+                  const scrambleIdx = Math.floor(timeSec * 24 + idx) % SCRAMBLE_CHARS.length;
                   char = SCRAMBLE_CHARS[scrambleIdx];
                 } else {
                   const rampIdx = Math.min(
@@ -715,13 +766,74 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 
       if (offCanvas.width <= 0 || offCanvas.height <= 0) return;
 
+      const reducedMotion = prefersReducedMotion.current;
+      const trailStrength = reducedMotion
+        ? 0
+        : Math.max(0, Math.min(0.94, currentSettings.motionTrail ?? 0.6));
+
+      if (!trailCanvasRef.current) {
+        trailCanvasRef.current = document.createElement('canvas');
+      }
+      const trailCanvas = trailCanvasRef.current;
+      if (trailCanvas.width !== canvas.width || trailCanvas.height !== canvas.height) {
+        trailCanvas.width = canvas.width;
+        trailCanvas.height = canvas.height;
+      }
+
+      const prevTrailCtx = prevTrailContextRef.current;
+      const trailResetNeeded =
+        prevTrailCtx.zoom !== currentSettings.zoom ||
+        prevTrailCtx.sourceMode !== sourceMode ||
+        prevTrailCtx.renderMode !== currentSettings.renderMode;
+      prevTrailCtx.zoom = currentSettings.zoom;
+      prevTrailCtx.sourceMode = sourceMode;
+      prevTrailCtx.renderMode = currentSettings.renderMode;
+
+      const tCtx = trailCanvas.getContext('2d');
+      if (tCtx && trailCanvas.width > 0 && trailCanvas.height > 0) {
+        tCtx.setTransform(1, 0, 0, 1, 0, 0);
+        if (trailResetNeeded || trailStrength <= 0.01) {
+          tCtx.clearRect(0, 0, trailCanvas.width, trailCanvas.height);
+        } else {
+          // Decay previous frames smoothly toward transparency for ghosting trails
+          const fadeAlpha = Math.max(0.06, 1 - trailStrength * 0.92);
+          tCtx.save();
+          tCtx.globalCompositeOperation = 'destination-out';
+          tCtx.fillStyle = `rgba(0, 0, 0, ${fadeAlpha})`;
+          tCtx.fillRect(0, 0, trailCanvas.width, trailCanvas.height);
+          tCtx.restore();
+        }
+      }
+
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (trailStrength > 0.01 && trailCanvas.width > 0 && trailCanvas.height > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.25 + trailStrength * 0.55;
+        ctx.drawImage(trailCanvas, 0, 0);
+        ctx.restore();
+      }
+
       ctx.drawImage(offCanvas, 0, 0);
 
+      // Stamp current live frame into persistent trail buffer for subsequent frames
+      if (tCtx && trailStrength > 0.01 && trailCanvas.width > 0 && trailCanvas.height > 0) {
+        tCtx.save();
+        tCtx.globalCompositeOperation = 'source-over';
+        tCtx.globalAlpha = 0.78;
+        tCtx.drawImage(offCanvas, 0, 0);
+        tCtx.restore();
+      }
+
       // Multi-stage post-processing bloom for bright glyphs & luminous dots
+      const liveAudioBloom =
+        currentSettings.soundReactive && audioMetricsFnRef.current
+          ? 1 + audioMetricsFnRef.current(currentSettings.soundSensitivity ?? 1.2).volume * 0.55
+          : 1;
       const bloomAmount = currentSettings.glow
-        ? Math.max(0, currentSettings.bloomIntensity ?? 1.0)
+        ? Math.max(0, (currentSettings.bloomIntensity ?? 1.0) * liveAudioBloom)
         : 0;
       if (bloomAmount > 0.01 && grid) {
         if (!bloomCanvasRef.current) {

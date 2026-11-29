@@ -7,6 +7,8 @@ import {
   SlidersHorizontal,
   Download,
   Mail,
+  Mic,
+  MicOff,
   EyeOff,
   Eye,
   X,
@@ -27,6 +29,7 @@ interface ControlDockProps {
   onReplayReveal: () => void;
   onUploadFile: (file: File) => void;
   onToggleCamera: () => void;
+  onToggleSoundReactive: () => void;
   onResetDefault: () => void;
   onDownloadPng: () => void;
   onOpenGmail: () => void;
@@ -36,6 +39,7 @@ interface ControlDockProps {
   uiHidden: boolean;
   onToggleUiHidden: () => void;
   cameraError: string | null;
+  soundError?: string | null;
 }
 
 export const ControlDock: React.FC<ControlDockProps> = ({
@@ -45,6 +49,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onReplayReveal,
   onUploadFile,
   onToggleCamera,
+  onToggleSoundReactive,
   onResetDefault,
   onDownloadPng,
   onOpenGmail,
@@ -54,6 +59,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   uiHidden,
   onToggleUiHidden,
   cameraError,
+  soundError,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -83,13 +89,13 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col items-center justify-end p-4 sm:p-6 gap-2.5">
-      {/* Camera error message if permission denied or unavailable */}
-      {cameraError && (
+      {/* Media / Microphone error message if permission denied or unavailable */}
+      {(cameraError || soundError) && (
         <div
           role="alert"
           className="pointer-events-auto px-4 py-2 text-xs text-red-200 bg-red-950/85 border border-red-500/30 rounded-lg backdrop-blur-md max-w-md text-center"
         >
-          {cameraError}
+          {cameraError || soundError}
         </div>
       )}
 
@@ -238,7 +244,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             </label>
 
             {/* Post-Processing Bloom Intensity */}
-            <label className="sm:col-span-2 flex flex-col gap-1.5">
+            <label className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-zinc-400">Bloom Glow Intensity</span>
                 <span className="font-mono tabular-nums text-zinc-200">
@@ -259,6 +265,56 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     bloomIntensity: next > 0 ? next : settings.bloomIntensity,
                   });
                 }}
+                className="ascii-slider w-full"
+              />
+            </label>
+
+            {/* Mic Sound Sensitivity */}
+            <label className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400">Mic Sensitivity</span>
+                <span className="font-mono tabular-nums text-zinc-200">
+                  {settings.soundSensitivity.toFixed(1)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.5}
+                step={0.1}
+                value={settings.soundSensitivity}
+                onChange={(e) =>
+                  onSettingsChange({
+                    ...settings,
+                    soundSensitivity: Number(e.target.value),
+                  })
+                }
+                className="ascii-slider w-full"
+              />
+            </label>
+
+            {/* Persistent Motion Trail */}
+            <label className="sm:col-span-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400">Motion Trail (Ghosting)</span>
+                <span className="font-mono tabular-nums text-zinc-200">
+                  {settings.motionTrail > 0.01
+                    ? `${Math.round(settings.motionTrail * 100)}%`
+                    : 'Off'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.94}
+                step={0.02}
+                value={settings.motionTrail}
+                onChange={(e) =>
+                  onSettingsChange({
+                    ...settings,
+                    motionTrail: Number(e.target.value),
+                  })
+                }
                 className="ascii-slider w-full"
               />
             </label>
@@ -449,6 +505,29 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             <>
               <Camera className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Live Camera</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleSoundReactive}
+          aria-pressed={settings.soundReactive}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+            settings.soundReactive
+              ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+              : 'text-zinc-200 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          {settings.soundReactive ? (
+            <>
+              <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sound On</span>
+            </>
+          ) : (
+            <>
+              <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sound Reactive</span>
             </>
           )}
         </button>
