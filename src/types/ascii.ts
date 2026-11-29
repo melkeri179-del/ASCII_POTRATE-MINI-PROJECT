@@ -1,4 +1,4 @@
-export type GlyphPresetId = 'classic' | 'dense' | 'blocks' | 'binary';
+export type GlyphPresetId = 'detailed' | 'standard' | 'minimalist' | 'blocky' | 'binary';
 
 export type RenderMode = 'dots' | 'ascii';
 
@@ -11,19 +11,24 @@ export interface GlyphPreset {
 }
 
 export const GLYPH_PRESETS: Record<GlyphPresetId, GlyphPreset> = {
-  classic: {
-    id: 'classic',
-    label: 'Classic',
-    ramp: ' .:-=+*#%@',
-  },
-  dense: {
-    id: 'dense',
-    label: 'Dense',
+  detailed: {
+    id: 'detailed',
+    label: 'Detailed',
     ramp: ' .\'`^",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$',
   },
-  blocks: {
-    id: 'blocks',
-    label: 'Blocks',
+  standard: {
+    id: 'standard',
+    label: 'Standard',
+    ramp: ' .:-=+*#%@',
+  },
+  minimalist: {
+    id: 'minimalist',
+    label: 'Minimalist',
+    ramp: ' .:-+*#',
+  },
+  blocky: {
+    id: 'blocky',
+    label: 'Blocky',
     ramp: ' ·░▒▓█',
   },
   binary: {
@@ -46,23 +51,31 @@ export interface AsciiSettings {
   colorMode: ColorMode;
   glyphPreset: GlyphPresetId;
   cellSize: number; // px per grid cell (6..16)
+  zoom: number; // 0.6..3.0
   contrast: number; // 0.7..2.0
   brightness: number; // -0.25..0.25
   motion: number; // 0..1.5
   glow: boolean;
+  bloomIntensity: number; // 0..1.5
+  scanlines: boolean;
   invert: boolean;
+  mirror: boolean;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   renderMode: 'dots',
   colorMode: 'chromatic',
-  glyphPreset: 'classic',
+  glyphPreset: 'standard',
   cellSize: 9,
+  zoom: 1,
   contrast: 1.24,
   brightness: 0.02,
   motion: 1.0,
   glow: true,
+  bloomIntensity: 1.0,
+  scanlines: true,
   invert: false,
+  mirror: false,
 };
 
 export type PortraitSourceMode = 'default' | 'upload' | 'camera';

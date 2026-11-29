@@ -14,7 +14,9 @@ interface AsciiPortraitCanvasProps {
   settings: AsciiSettings;
   revealSeed: number;
   onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
+  onAsciiExportReady?: (exportFn: () => string) => void;
   onCameraFrameError?: (message: string) => void;
+  onZoomChange?: (zoom: number) => void;
 }
 
 interface CellSample {
@@ -148,12 +150,17 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
   settings,
   revealSeed,
   onCanvasReady,
+  onAsciiExportReady,
   onCameraFrameError,
+  onZoomChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bloomCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bloomTightCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bloomWideCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scanlinePatternRef = useRef<CanvasPattern | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
 
@@ -176,6 +183,20 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
     strength: 0,
   });
 
+  const panRef = useRef<{
+    x: number;
+    y: number;
+    dragging: boolean;
+    lastX: number;
+    lastY: number;
+  }>({
+    x: 0,
+    y: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
   const revealStartRef = useRef<number>(performance.now());
   const settingsRef = useRef<AsciiSettings>(settings);
   settingsRef.current = settings;
@@ -194,8 +215,39 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
 
   useEffect(() => {
     onCanvasReady?.(canvasRef.current);
-    return () => onCanvasReady?.(null);
-  }, [onCanvasReady]);
+    onAsciiExportReady?.(() => {
+      const grid = gridRef.current;
+      if (!grid) return '';
+      const currentSettings = settingsRef.current;
+      const ramp = GLYPH_PRESETS[currentSettings.glyphPreset].ramp;
+      const rampLen = ramp.length;
+      // Downsample slightly if grid is huge so email text remains readable (~72 chars wide)
+      const stepX = Math.max(1, Math.ceil(grid.cols / 72));
+      const stepY = Math.max(1, Math.ceil(stepX * 1.8));
+      const lines: string[] = [];
+      for (let y = 0; y < grid.rows; y += stepY) {
+        let rowStr = '';
+        for (let x = 0; x < grid.cols; x += stepX) {
+          const cell = grid.cells[y * grid.cols + x];
+          let v = cell.lum;
+          if (currentSettings.invert) v = 1 - v;
+          v = (v - 0.5) * currentSettings.contrast + 0.5 + currentSettings.brightness;
+          v = Math.max(0, Math.min(1, v + cell.edge * 0.12));
+          if (v < 0.065) {
+            rowStr += ' ';
+          } else {
+            const rampIdx = Math.min(rampLen - 1, Math.max(1, Math.floor(v * (rampLen - 1))));
+            rowStr += ramp[rampIdx];
+          }
+        }
+        lines.push(rowStr.replace(/\s+$/, ''));
+      }
+      return lines.join('\n');
+    });
+    return () => {
+      onCanvasReady?.(null);
+    };
+  }, [onCanvasReady, onAsciiExportReady]);
 
   useEffect(() => {
     revealStartRef.current = performance.now();
@@ -209,6 +261,7 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
       viewportW: number,
       viewportH: number,
       cellSize: number,
+      zoom: number,
       renderMode: RenderMode,
       mirrorHorizontal: boolean
     ) => {
@@ -219,17 +272,27 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
       const maxW = Math.max(200, viewportW - 32);
 
       const aspect = mediaW / mediaH;
-      let drawHeight = maxH;
-      let drawWidth = drawHeight * aspect;
+      let baseHeight = maxH;
+      let baseWidth = baseHeight * aspect;
 
-      if (drawWidth > maxW) {
-        drawWidth = maxW;
-        drawHeight = drawWidth / aspect;
+      if (baseWidth > maxW) {
+        baseWidth = maxW;
+        baseHeight = baseWidth / aspect;
       }
 
+      const safeZoom = Math.max(0.5, Math.min(3.5, zoom || 1));
+      const drawWidth = baseWidth * safeZoom;
+      const drawHeight = baseHeight * safeZoom;
+
+      // Scale character/dot size gently with zoom so zoomed regions remain crisp & detailed
+      const effectiveCellSize =
+        safeZoom >= 1
+          ? cellSize * (1 + (safeZoom - 1) * 0.52)
+          : cellSize * (1 - (1 - safeZoom) * 0.45);
+
       // Square cells for crisp circular dots; monospace aspect ratio for ASCII characters
-      const cellW = renderMode === 'dots' ? cellSize * 0.94 : cellSize * 0.72;
-      const cellH = renderMode === 'dots' ? cellSize * 0.94 : cellSize;
+      const cellW = renderMode === 'dots' ? effectiveCellSize * 0.94 : effectiveCellSize * 0.72;
+      const cellH = renderMode === 'dots' ? effectiveCellSize * 0.94 : effectiveCellSize;
 
       const cols = Math.max(16, Math.floor(drawWidth / cellW));
       const rows = Math.max(16, Math.floor(drawHeight / cellH));
@@ -343,8 +406,9 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
           rect.width || window.innerWidth,
           rect.height || window.innerHeight,
           settingsRef.current.cellSize,
+          settingsRef.current.zoom,
           settingsRef.current.renderMode,
-          false
+          settingsRef.current.mirror
         );
       }
       revealStartRef.current = performance.now();
@@ -391,10 +455,16 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const width = window.innerWidth;
       const height = window.innerHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      if (width <= 0 || height <= 0) return;
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
+
+      if (settings.zoom <= 1) {
+        panRef.current.x = 0;
+        panRef.current.y = 0;
+      }
 
       if (sourceMode !== 'camera' && loadedImageRef.current) {
         sampleMediaToGrid(
@@ -404,8 +474,9 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
           width,
           height,
           settings.cellSize,
+          settings.zoom,
           settings.renderMode,
-          false
+          settings.mirror
         );
       }
     };
@@ -413,7 +484,7 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
     handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [settings.cellSize, settings.renderMode, sourceMode, sampleMediaToGrid]);
+  }, [settings.cellSize, settings.zoom, settings.renderMode, settings.mirror, sourceMode, sampleMediaToGrid]);
 
   useEffect(() => {
     let rafId = 0;
@@ -429,14 +500,16 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const viewportW = window.innerWidth;
       const viewportH = window.innerHeight;
+      if (viewportW <= 0 || viewportH <= 0) return;
 
-      if (
-        canvas.width !== Math.floor(viewportW * dpr) ||
-        canvas.height !== Math.floor(viewportH * dpr)
-      ) {
-        canvas.width = Math.floor(viewportW * dpr);
-        canvas.height = Math.floor(viewportH * dpr);
+      const targetW = Math.max(1, Math.floor(viewportW * dpr));
+      const targetH = Math.max(1, Math.floor(viewportH * dpr));
+
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
+      if (canvas.width <= 0 || canvas.height <= 0) return;
 
       const currentSettings = settingsRef.current;
 
@@ -450,8 +523,9 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
             viewportW,
             viewportH,
             currentSettings.cellSize,
+            currentSettings.zoom,
             currentSettings.renderMode,
-            true
+            !currentSettings.mirror
           );
         }
       }
@@ -500,13 +574,28 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
         const scanY = ((timeSec * 0.16) % 1.3) - 0.15;
         const maxDotRadius = cellW * 0.46;
 
-        for (let y = 0; y < rows; y++) {
+        // Apply clamped pan offset when zoomed in
+        const maxPanX = Math.max(0, (grid.drawWidth - viewportW * 0.4) * 0.5);
+        const maxPanY = Math.max(0, (grid.drawHeight - viewportH * 0.4) * 0.5);
+        panRef.current.x = Math.max(-maxPanX, Math.min(maxPanX, panRef.current.x));
+        panRef.current.y = Math.max(-maxPanY, Math.min(maxPanY, panRef.current.y));
+
+        const drawOriginX = offsetX + panRef.current.x;
+        const drawOriginY = offsetY + panRef.current.y;
+
+        // Viewport cell culling for 60fps performance at high zoom
+        const startY = Math.max(0, Math.floor((-cellH - drawOriginY) / cellH));
+        const endY = Math.min(rows - 1, Math.ceil((viewportH + cellH - drawOriginY) / cellH));
+        const startX = Math.max(0, Math.floor((-cellW - drawOriginX) / cellW));
+        const endX = Math.min(cols - 1, Math.ceil((viewportW + cellW - drawOriginX) / cellW));
+
+        for (let y = startY; y <= endY; y++) {
           const ny = y / Math.max(1, rows - 1);
-          const py = offsetY + (y + 0.5) * cellH;
+          const py = drawOriginY + (y + 0.5) * cellH;
           const scanBoost =
             motionAmp > 0 ? Math.max(0, 1 - Math.abs(ny - scanY) * 9) * 0.06 * motionAmp : 0;
 
-          for (let x = 0; x < cols; x++) {
+          for (let x = startX; x <= endX; x++) {
             const idx = y * cols + x;
             const cell = cells[idx];
 
@@ -523,7 +612,7 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
             const deltaReveal = revealProgress - cell.revealOrder;
             if (deltaReveal <= 0) continue;
 
-            const px = offsetX + (x + 0.5) * cellW;
+            const px = drawOriginX + (x + 0.5) * cellW;
 
             let shimmer = 0;
             if (motionAmp > 0) {
@@ -624,34 +713,146 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
         }
       }
 
+      if (offCanvas.width <= 0 || offCanvas.height <= 0) return;
+
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(offCanvas, 0, 0);
 
-      if (currentSettings.glow && grid) {
+      // Multi-stage post-processing bloom for bright glyphs & luminous dots
+      const bloomAmount = currentSettings.glow
+        ? Math.max(0, currentSettings.bloomIntensity ?? 1.0)
+        : 0;
+      if (bloomAmount > 0.01 && grid) {
         if (!bloomCanvasRef.current) {
           bloomCanvasRef.current = document.createElement('canvas');
         }
-        const bloom = bloomCanvasRef.current;
-        const bW = Math.max(64, Math.floor(viewportW * 0.22));
-        const bH = Math.max(64, Math.floor(viewportH * 0.22));
-        if (bloom.width !== bW || bloom.height !== bH) {
-          bloom.width = bW;
-          bloom.height = bH;
+        if (!bloomTightCanvasRef.current) {
+          bloomTightCanvasRef.current = document.createElement('canvas');
         }
-        const bCtx = bloom.getContext('2d');
-        if (bCtx) {
-          bCtx.clearRect(0, 0, bW, bH);
-          bCtx.imageSmoothingEnabled = true;
-          bCtx.imageSmoothingQuality = 'high';
-          bCtx.drawImage(offCanvas, 0, 0, bW, bH);
+        if (!bloomWideCanvasRef.current) {
+          bloomWideCanvasRef.current = document.createElement('canvas');
+        }
 
+        const extractCanvas = bloomCanvasRef.current;
+        const tightCanvas = bloomTightCanvasRef.current;
+        const wideCanvas = bloomWideCanvasRef.current;
+
+        const eW = Math.max(64, Math.floor(viewportW * 0.45));
+        const eH = Math.max(64, Math.floor(viewportH * 0.45));
+        const tW = Math.max(48, Math.floor(viewportW * 0.25));
+        const tH = Math.max(48, Math.floor(viewportH * 0.25));
+        const wW = Math.max(32, Math.floor(viewportW * 0.11));
+        const wH = Math.max(32, Math.floor(viewportH * 0.11));
+
+        if (extractCanvas.width !== eW || extractCanvas.height !== eH) {
+          extractCanvas.width = eW;
+          extractCanvas.height = eH;
+        }
+        if (tightCanvas.width !== tW || tightCanvas.height !== tH) {
+          tightCanvas.width = tW;
+          tightCanvas.height = tH;
+        }
+        if (wideCanvas.width !== wW || wideCanvas.height !== wH) {
+          wideCanvas.width = wW;
+          wideCanvas.height = wH;
+        }
+
+        const eCtx = extractCanvas.getContext('2d');
+        const tCtx = tightCanvas.getContext('2d');
+        const wCtx = wideCanvas.getContext('2d');
+
+        if (
+          eCtx &&
+          tCtx &&
+          wCtx &&
+          extractCanvas.width > 0 &&
+          extractCanvas.height > 0 &&
+          tightCanvas.width > 0 &&
+          tightCanvas.height > 0 &&
+          wideCanvas.width > 0 &&
+          wideCanvas.height > 0
+        ) {
+          // Pass 1: Highlight extraction (self-multiply suppresses dim cells, preserves bright glyphs)
+          eCtx.save();
+          eCtx.globalCompositeOperation = 'source-over';
+          eCtx.clearRect(0, 0, eW, eH);
+          eCtx.imageSmoothingEnabled = true;
+          eCtx.imageSmoothingQuality = 'high';
+          eCtx.filter = 'brightness(1.22) contrast(1.28)';
+          eCtx.drawImage(offCanvas, 0, 0, eW, eH);
+          eCtx.filter = 'none';
+          eCtx.globalCompositeOperation = 'multiply';
+          eCtx.drawImage(extractCanvas, 0, 0, eW, eH);
+          eCtx.restore();
+
+          // Pass 2: Tight crisp phosphor halo
+          tCtx.save();
+          tCtx.clearRect(0, 0, tW, tH);
+          tCtx.imageSmoothingEnabled = true;
+          tCtx.imageSmoothingQuality = 'high';
+          tCtx.filter = 'blur(3.5px)';
+          tCtx.drawImage(extractCanvas, 0, 0, tW, tH);
+          tCtx.restore();
+
+          // Pass 3: Wide soft atmospheric bloom
+          wCtx.save();
+          wCtx.clearRect(0, 0, wW, wH);
+          wCtx.imageSmoothingEnabled = true;
+          wCtx.imageSmoothingQuality = 'high';
+          wCtx.filter = 'blur(8px)';
+          wCtx.drawImage(tightCanvas, 0, 0, wW, wH);
+          wCtx.restore();
+
+          // Composite both bloom octaves additively over the crisp base portrait
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = 0.32;
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(bloom, 0, 0, canvas.width, canvas.height);
+
+          ctx.globalAlpha = Math.min(1, 0.44 * bloomAmount);
+          ctx.drawImage(tightCanvas, 0, 0, canvas.width, canvas.height);
+
+          ctx.globalAlpha = Math.min(1, 0.36 * bloomAmount);
+          ctx.drawImage(wideCanvas, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        }
+      }
+
+      // Subtle retro-CRT horizontal scanline overlay
+      if (currentSettings.scanlines) {
+        if (!scanlinePatternRef.current) {
+          const patCanvas = document.createElement('canvas');
+          patCanvas.width = 4;
+          patCanvas.height = 3;
+          const pCtx = patCanvas.getContext('2d');
+          if (pCtx) {
+            pCtx.clearRect(0, 0, 4, 3);
+            pCtx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+            pCtx.fillRect(0, 2, 4, 1);
+            scanlinePatternRef.current = ctx.createPattern(patCanvas, 'repeat');
+          }
+        }
+
+        if (scanlinePatternRef.current) {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = scanlinePatternRef.current;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          // Soft rolling CRT electron-beam refresh band
+          const reduced = prefersReducedMotion.current;
+          if (!reduced && currentSettings.motion > 0) {
+            const bandHeight = Math.max(40, canvas.height * 0.08);
+            const bandProgress = ((now * 0.00014 * Math.max(0.4, currentSettings.motion)) % 1.3) - 0.15;
+            const bandY = bandProgress * canvas.height;
+            const grad = ctx.createLinearGradient(0, bandY - bandHeight, 0, bandY + bandHeight);
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.032)');
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, bandY - bandHeight, canvas.width, bandHeight * 2);
+          }
           ctx.restore();
         }
       }
@@ -661,24 +862,72 @@ export const AsciiPortraitCanvas: React.FC<AsciiPortraitCanvasProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [sourceMode, sampleMediaToGrid]);
 
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (settingsRef.current.zoom <= 1) return;
+    panRef.current.dragging = true;
+    panRef.current.lastX = e.clientX;
+    panRef.current.lastY = e.clientY;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     pointerRef.current.x = e.clientX - rect.left;
     pointerRef.current.y = e.clientY - rect.top;
     pointerRef.current.active = true;
+
+    if (panRef.current.dragging) {
+      const dx = e.clientX - panRef.current.lastX;
+      const dy = e.clientY - panRef.current.lastY;
+      panRef.current.x += dx;
+      panRef.current.y += dy;
+      panRef.current.lastX = e.clientX;
+      panRef.current.lastY = e.clientY;
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (panRef.current.dragging) {
+      panRef.current.dragging = false;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
   };
 
   const handlePointerLeave = () => {
     pointerRef.current.active = false;
+    panRef.current.dragging = false;
+  };
+
+  const handleDoubleClick = () => {
+    panRef.current.x = 0;
+    panRef.current.y = 0;
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (!onZoomChange) return;
+    const delta = -e.deltaY * 0.0015;
+    const next = Math.max(0.6, Math.min(3.0, Number((settingsRef.current.zoom + delta).toFixed(2))));
+    if (next !== settingsRef.current.zoom) {
+      onZoomChange(next);
+    }
   };
 
   return (
     <canvas
       ref={canvasRef}
+      onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       onPointerLeave={handlePointerLeave}
+      onDoubleClick={handleDoubleClick}
+      onWheel={handleWheel}
       aria-label="Living Color Dots and ASCII Portrait animated canvas"
-      className="block w-full h-full cursor-crosshair select-none touch-none"
+      className={`block w-full h-full select-none touch-none ${
+        settings.zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+      }`}
     />
   );
 };

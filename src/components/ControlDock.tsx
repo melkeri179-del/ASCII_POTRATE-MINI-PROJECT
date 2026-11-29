@@ -6,6 +6,7 @@ import {
   CameraOff,
   SlidersHorizontal,
   Download,
+  Mail,
   EyeOff,
   Eye,
   X,
@@ -28,6 +29,8 @@ interface ControlDockProps {
   onToggleCamera: () => void;
   onResetDefault: () => void;
   onDownloadPng: () => void;
+  onOpenGmail: () => void;
+  gmailConnected: boolean;
   controlsOpen: boolean;
   onToggleControlsOpen: () => void;
   uiHidden: boolean;
@@ -44,6 +47,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onToggleCamera,
   onResetDefault,
   onDownloadPng,
+  onOpenGmail,
+  gmailConnected,
   controlsOpen,
   onToggleControlsOpen,
   uiHidden,
@@ -77,7 +82,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   }
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col items-center justify-end p-4 sm:p-6 gap-3">
+    <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col items-center justify-end p-4 sm:p-6 gap-2.5">
       {/* Camera error message if permission denied or unavailable */}
       {cameraError && (
         <div
@@ -119,39 +124,6 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
-            {/* Render Mode Selector */}
-            <div className="sm:col-span-2 flex flex-col gap-2">
-              <span className="text-xs text-zinc-400">Style</span>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-white/5 rounded-lg border border-white/8">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSettingsChange({ ...settings, renderMode: 'dots' })
-                  }
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    settings.renderMode === 'dots'
-                      ? 'bg-white text-black'
-                      : 'text-zinc-300 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  Color Dots
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSettingsChange({ ...settings, renderMode: 'ascii' })
-                  }
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    settings.renderMode === 'ascii'
-                      ? 'bg-white text-black'
-                      : 'text-zinc-300 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  ASCII Glyphs
-                </button>
-              </div>
-            </div>
-
             {/* Color Palette Selector */}
             <div className="sm:col-span-2 flex flex-col gap-2">
               <span className="text-xs text-zinc-400">Color Palette</span>
@@ -177,35 +149,6 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 })}
               </div>
             </div>
-
-            {/* Glyph Set Selector (shown in ASCII mode) */}
-            {settings.renderMode === 'ascii' && (
-              <div className="sm:col-span-2 flex flex-col gap-2">
-                <span className="text-xs text-zinc-400">Character Ramp</span>
-                <div className="grid grid-cols-4 gap-1 p-1 bg-white/5 rounded-lg border border-white/8">
-                  {(Object.keys(GLYPH_PRESETS) as GlyphPresetId[]).map((presetId) => {
-                    const preset = GLYPH_PRESETS[presetId];
-                    const active = settings.glyphPreset === presetId;
-                    return (
-                      <button
-                        key={presetId}
-                        type="button"
-                        onClick={() =>
-                          onSettingsChange({ ...settings, glyphPreset: presetId })
-                        }
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                          active
-                            ? 'bg-white text-black'
-                            : 'text-zinc-300 hover:text-white hover:bg-white/5'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             {/* Grid Density / Dot Size */}
             <label className="flex flex-col gap-1.5">
@@ -294,9 +237,35 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               />
             </label>
 
-            {/* Glow & Invert Toggles */}
+            {/* Post-Processing Bloom Intensity */}
+            <label className="sm:col-span-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400">Bloom Glow Intensity</span>
+                <span className="font-mono tabular-nums text-zinc-200">
+                  {settings.glow ? `${Math.round(settings.bloomIntensity * 100)}%` : 'Off'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={settings.glow ? settings.bloomIntensity : 0}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  onSettingsChange({
+                    ...settings,
+                    glow: next > 0,
+                    bloomIntensity: next > 0 ? next : settings.bloomIntensity,
+                  });
+                }}
+                className="ascii-slider w-full"
+              />
+            </label>
+
+            {/* Glow, Scanlines & Invert Toggles */}
             <div className="sm:col-span-2 flex items-center justify-between pt-2 border-t border-white/8">
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() =>
@@ -309,6 +278,19 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   }`}
                 >
                   Bloom Glow: {settings.glow ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSettingsChange({ ...settings, scanlines: !settings.scanlines })
+                  }
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    settings.scanlines
+                      ? 'bg-white/15 border-white/30 text-white'
+                      : 'bg-transparent border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  CRT Scanlines: {settings.scanlines ? 'On' : 'Off'}
                 </button>
                 <button
                   type="button"
@@ -328,6 +310,97 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           </div>
         </div>
       )}
+
+      {/* Style & ASCII Character Density Presets Strip */}
+      <div
+        role="group"
+        aria-label="Rendering Style and ASCII Character Density Presets"
+        className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 p-1 bg-zinc-950/85 border border-white/12 rounded-xl backdrop-blur-xl shadow-xl"
+      >
+        <button
+          type="button"
+          onClick={() => onSettingsChange({ ...settings, renderMode: 'dots' })}
+          className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+            settings.renderMode === 'dots'
+              ? 'bg-white text-black'
+              : 'text-zinc-300 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          Color Dots
+        </button>
+
+        <div className="w-px h-4 bg-white/12 mx-0.5" aria-hidden="true" />
+
+        {(Object.keys(GLYPH_PRESETS) as GlyphPresetId[]).map((presetId) => {
+          const preset = GLYPH_PRESETS[presetId];
+          const active =
+            settings.renderMode === 'ascii' && settings.glyphPreset === presetId;
+          return (
+            <button
+              key={presetId}
+              type="button"
+              onClick={() =>
+                onSettingsChange({
+                  ...settings,
+                  renderMode: 'ascii',
+                  glyphPreset: presetId,
+                })
+              }
+              title={`ASCII density preset: ${preset.label}`}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                active
+                  ? 'bg-white text-black'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/8'
+              }`}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+
+        <div className="hidden sm:block w-px h-4 bg-white/12 mx-1" aria-hidden="true" />
+
+        {/* Zoom Slider */}
+        <label className="flex items-center gap-2.5 px-2.5 py-1 select-none shrink-0">
+          <span className="text-xs text-zinc-400 whitespace-nowrap">Zoom</span>
+          <input
+            type="range"
+            min={0.6}
+            max={3.0}
+            step={0.05}
+            value={settings.zoom}
+            aria-label="Zoom"
+            onChange={(e) =>
+              onSettingsChange({ ...settings, zoom: Number(e.target.value) })
+            }
+            className="ascii-slider w-24 sm:w-28"
+          />
+          <button
+            type="button"
+            onClick={() => onSettingsChange({ ...settings, zoom: 1 })}
+            title="Reset zoom to 1.00x"
+            className="text-xs font-mono tabular-nums text-zinc-200 hover:text-white w-11 text-right whitespace-nowrap transition-colors"
+          >
+            {settings.zoom.toFixed(2)}x
+          </button>
+        </label>
+
+        <div className="hidden sm:block w-px h-4 bg-white/12 mx-0.5" aria-hidden="true" />
+
+        {/* Mirror Checkbox */}
+        <label className="flex items-center gap-2 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:text-white cursor-pointer select-none shrink-0">
+          <input
+            type="checkbox"
+            checked={settings.mirror}
+            onChange={(e) =>
+              onSettingsChange({ ...settings, mirror: e.target.checked })
+            }
+            aria-label="Mirror"
+            className="w-3.5 h-3.5 accent-white rounded cursor-pointer"
+          />
+          <span className="whitespace-nowrap">Mirror</span>
+        </label>
+      </div>
 
       {/* Primary Floating Dock */}
       <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 bg-zinc-950/85 border border-white/12 rounded-xl backdrop-blur-xl shadow-2xl">
@@ -412,6 +485,19 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Save PNG</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenGmail}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+            gmailConnected
+              ? 'bg-white/12 text-white border border-white/20'
+              : 'text-zinc-200 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Gmail</span>
         </button>
 
         <button
